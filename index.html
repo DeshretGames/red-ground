@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<!--
+  Red Ground (working title), by Deshret Games
+
+  v0.1  Movement, living ground, one enemy, game over, restart.
+        Skipped on purpose: waves, more enemies, upgrades (v0.2), sound (needs review by ear).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Red Ground</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23c4262e'/%3E%3C/svg%3E">
+<style>
+  html, body { margin: 0; height: 100%; background: #080405; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0" aria-label="Red Ground, a keyboard game"></canvas>
+<script>
+'use strict';
+
+// ---------- Settings: every number that changes how the game feels ----------
+const CFG = {
+  ground: { start: 260, max: 400, hitLoss: 52, killGain: 8, gone: 45 },
+  player: { radius: 17, speed: 430, accel: 16, safeTime: 0.8 },
+  gun:    { range: 300, delay: 0.42, speed: 1200, damage: 1 },
+  enemy:  { radius: 20, speed: 165, hp: 2 },
+  spawn:  { distance: 900, first: 0.4, slowest: 0.75, fastest: 0.5, rampTime: 60 },
+};
+
+const COLOR = {
+  dark:   '#080405',
+  ground: '#a81c25',
+  line:   '#86141c',
+  rim:    '#ff4b3e',
+  bone:   '#f6e9dc',
+};
+
+const W = 1920, H = 1080, CX = W / 2, CY = H / 2, TAU = Math.PI * 2;
+const FONT = '"Bahnschrift", "DIN Alternate", "Arial Narrow", Arial, sans-serif';
+const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------- Screen: draw in 1920x1080 units, scale to any window ----------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let view = { scale: 1, x: 0, y: 0 };
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.max(1, Math.round(innerWidth * dpr));
+  canvas.height = Math.max(1, Math.round(innerHeight * dpr));
+  const scale = Math.min(canvas.width / W, canvas.height / H);
+  view = { scale, x: (canvas.width - W * scale) / 2, y: (canvas.height - H * scale) / 2 };
+}
+addEventListener('resize', resize);
+resize();
+
+// ---------- Keyboard: e.code is the physical key, so any layout works ----------
+const DIRS = {
+  KeyW: [0, -1], ArrowUp: [0, -1],
+  KeyS: [0, 1],  ArrowDown: [0, 1],
+  KeyA: [-1, 0], ArrowLeft: [-1, 0],
+  KeyD: [1, 0],  ArrowRight: [1, 0],
+};
+const held = new Set();
+
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (DIRS[e.code]) { held.add(e.code); e.preventDefault(); }
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (game.state === 'over' && !e.repeat) newGame('play');
+  }
+});
+addEventListener('keyup', e => held.delete(e.code));
+addEventListener('blur', () => held.clear());
+addEventListener('pointerdown', () => canvas.focus());
+
+// ---------- Game state ----------
+// state: 'ready' (waiting for the first move), 'play', 'over'
+let game;
+
+function newGame(state) {
+  game = {
+    state, time: 0, clock: game ? game.clock : 0,
+    spawnIn: CFG.spawn.first, freeze: 0, shake: 0, hint: state === 'ready' ? 1 : 0, overTime: 0,
+    player: { x: CX, y: CY, vx: 0, vy: 0, safe: 0, reload: 0, aim: 0, size: 1 },
+    enemies: [], shots: [], seeds: [], bits: [],
+  };
+  ground.goal = CFG.ground.start;
+  ground.size = state === 'ready' ? CFG.ground.start : 0;   // on restart the ground opens up fast
+  ground.glow = 0;
+  ground.bump.fill(0);
+  ground.bumpV.fill(0);
+  shapeGround(0);
+}
+
+// ---------- The living ground ----------
+// The edge is a ring of points. Each point has a small spring, so the edge
+// dents where you are hit and swells where a kill feeds it.
+const N = 96;
+const ground = {
+  goal: 0, size: 0, glow: 0,
+  bump: new Float32Array(N), bumpV: new Float32Array(N), rim: new Float32Array(N),
+};
+
+function shapeGround(dt) {
+  const g = ground, t = game.clock;
+  const rate = g.goal < g.size ? 13 : 8;
+  g.size += (g.goal - g.size) * (1 - Math.exp(-rate * dt));
+  g.glow = Math.max(0, g.glow - dt * 2.5);
+
+  for (let i = 0; i < N; i++) {
+    const near = g.bump[(i + 1) % N] + g.bump[(i + N - 1) % N] - 2 * g.bump[i];
+    g.bumpV[i] += (near * 260 - g.bump[i] * 90 - g.bumpV[i] * 11) * dt;
+  }
+  const breath = Math.sin(t * 2.2) * 0.012;
+  for (let i = 0; i < N; i++) {
+    g.bump[i] += g.bumpV[i] * dt;
+    const a = i / N * TAU;
+    const wave = 1 + breath
+      + 0.050 * Math.sin(a * 3 + t * 0.25)
+      + 0.035 * Math.sin(a * 5 - t * 0.40 + 1.7)
+      + 0.018 * Math.sin(a * 8 + t * 0.60);
+    // Bumps fade with the ground, so a tiny patch cannot turn inside out.
+    g.rim[i] = Math.max(0, g.size * wave + g.bump[i] * Math.min(1, g.size / 150));
+  }
+}
+
+function rimAt(angle) {
+  const f = ((angle / TAU) % 1 + 1) % 1 * N;
+  const i = Math.floor(f) % N, k = f - Math.floor(f);
+  return ground.rim[i] * (1 - k) + ground.rim[(i + 1) % N] * k;
+}
+
+function pushRim(angle, force) {
+  for (let i = 0; i < N; i++) {
+    let d = Math.abs(i / N * TAU - ((angle % TAU) + TAU) % TAU);
+    d = Math.min(d, TAU - d);
+    ground.bumpV[i] += force * Math.exp(-d * d * 12);
+  }
+}
+
+// ---------- Rules ----------
+function spawnEnemy() {
+  const a = Math.random() * TAU, d = CFG.spawn.distance;
+  game.enemies.push({
+    x: CX + Math.cos(a) * d, y: CY + Math.sin(a) * d,
+    kx: 0, ky: 0, hp: CFG.enemy.hp, flash: 0, face: a + Math.PI,
+  });
+}
+
+function hitPlayer(enemy) {
+  const p = game.player, g = ground;
+  const a = Math.atan2(enemy.y - CY, enemy.x - CX);
+
+  // The lost ring breaks away into the dark.
+  for (let i = 0; i < N; i += 2) {
+    const b = i / N * TAU, r = g.rim[i] - Math.random() * CFG.ground.hitLoss;
+    const v = 40 + Math.random() * 130;
+    game.bits.push({
+      x: CX + Math.cos(b) * r, y: CY + Math.sin(b) * r,
+      vx: Math.cos(b) * v, vy: Math.sin(b) * v,
+      size: 7 + Math.random() * 15, turn: Math.random() * TAU, life: 1, fade: 1.1 + Math.random() * 0.6,
+      color: COLOR.ground,
+    });
+  }
+
+  g.goal -= CFG.ground.hitLoss;
+  pushRim(a, -420);
+  p.safe = CFG.player.safeTime;
+  game.freeze = 0.07;
+  game.shake = 1;
+
+  // Shove everything close away, so one touch is one hit.
+  for (const e of game.enemies) {
+    const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
+    if (d < 170) { e.kx += dx / d * 620; e.ky += dy / d * 620; }
+  }
+  if (g.goal < CFG.ground.gone) {
+    g.goal = 0;
+    game.state = 'over';
+  }
+}
+
+function killEnemy(e) {
+  const a = Math.atan2(e.y - CY, e.x - CX);
+  game.seeds.push({ x: e.x, y: e.y, angle: a, speed: 260 });
+  for (let i = 0; i < 7; i++) {
+    const b = Math.random() * TAU, v = 80 + Math.random() * 220;
+    game.bits.push({
+      x: e.x, y: e.y, vx: Math.cos(b) * v, vy: Math.sin(b) * v,
+      size: 4 + Math.random() * 7, turn: b, life: 1, fade: 2.6, color: COLOR.rim,
+    });
+  }
+}
+
+function feedGround(angle) {
+  ground.goal = Math.min(CFG.ground.max, ground.goal + CFG.ground.killGain);
+  ground.glow = 1;
+  pushRim(angle, 300);
+}
+
+// ---------- Update ----------
+function movePlayer(dt) {
+  const p = game.player;
+  let dx = 0, dy = 0;
+  for (const code of held) { dx += DIRS[code][0]; dy += DIRS[code][1]; }
+  dx = Math.sign(dx); dy = Math.sign(dy);
+  if (dx && dy) { dx *= Math.SQRT1_2; dy *= Math.SQRT1_2; }
+
+  if (game.state === 'ready' && (dx || dy)) game.state = 'play';
+
+  const ease = 1 - Math.exp(-CFG.player.accel * dt);
+  p.vx += (dx * CFG.player.speed - p.vx) * ease;
+  p.vy += (dy * CFG.player.speed - p.vy) * ease;
+  p.x += p.vx * dt;
+  p.y += p.vy * dt;
+  keepOnGround(p);
+}
+
+function keepOnGround(p) {
+  const ox = p.x - CX, oy = p.y - CY, d = Math.hypot(ox, oy);
+  const a = Math.atan2(oy, ox);
+  const limit = Math.max(0, rimAt(a) - CFG.player.radius);
+  if (d > limit) {
+    p.x = CX + Math.cos(a) * limit;
+    p.y = CY + Math.sin(a) * limit;
+    const out = p.vx * Math.cos(a) + p.vy * Math.sin(a);   // drop outward speed, keep the slide
+    if (out > 0) { p.vx -= out * Math.cos(a); p.vy -= out * Math.sin(a); }
+  }
+}
+
+function shoot(dt) {
+  const p = game.player;
+  let target = null, best = CFG.gun.range;
+  for (const e of game.enemies) {
+    const d = Math.hypot(e.x - p.x, e.y - p.y);
+    if (d < best) { best = d; target = e; }
+  }
+  if (target) p.aim = Math.atan2(target.y - p.y, target.x - p.x);
+  p.reload -= dt;
+  if (target && p.reload <= 0) {
+    p.reload = CFG.gun.delay;
+    const c = Math.cos(p.aim), s = Math.sin(p.aim), r = CFG.player.radius;
+    game.shots.push({ x: p.x + c * r, y: p.y + s * r, vx: c * CFG.gun.speed, vy: s * CFG.gun.speed, life: 0.6 });
+  }
+}
+
+function moveEnemies(dt) {
+  const p = game.player, list = game.enemies, size = CFG.enemy.radius;
+  for (const e of list) {
+    const a = Math.atan2(p.y - e.y, p.x - e.x);
+    e.face = a;
+    e.flash = Math.max(0, e.flash - dt);
+    e.x += (Math.cos(a) * CFG.enemy.speed + e.kx) * dt;
+    e.y += (Math.sin(a) * CFG.enemy.speed + e.ky) * dt;
+    const slow = Math.exp(-6 * dt);
+    e.kx *= slow; e.ky *= slow;
+  }
+  // Keep them from stacking on one spot.
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    const a = list[i], b = list[j], dx = b.x - a.x, dy = b.y - a.y;
+    const d = Math.hypot(dx, dy) || 0.01, over = size * 2 - d;
+    if (over > 0) {
+      const k = over * 0.5 * Math.min(1, dt * 12) / d;
+      a.x -= dx * k; a.y -= dy * k; b.x += dx * k; b.y += dy * k;
+    }
+  }
+}
+
+function moveShots(dt) {
+  const reach = CFG.enemy.radius + 6;
+  for (const s of game.shots) {
+    s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
+    for (const e of game.enemies) {
+      if (e.hp > 0 && Math.hypot(e.x - s.x, e.y - s.y) < reach) {
+        s.life = 0;
+        e.hp -= CFG.gun.damage;
+        e.flash = 0.08;
+        e.kx += s.vx * 0.12; e.ky += s.vy * 0.12;
+        if (e.hp <= 0) killEnemy(e);
+        break;
+      }
+    }
+  }
+  game.shots = game.shots.filter(s => s.life > 0);
+  game.enemies = game.enemies.filter(e => e.hp > 0);
+}
+
+function moveSeeds(dt) {
+  for (const s of game.seeds) {
+    s.speed += 1900 * dt;
+    const r = rimAt(s.angle);
+    const dx = CX + Math.cos(s.angle) * r - s.x, dy = CY + Math.sin(s.angle) * r - s.y;
+    const d = Math.hypot(dx, dy), step = s.speed * dt;
+    if (d <= step + 4) { s.done = true; feedGround(s.angle); }
+    else { s.x += dx / d * step; s.y += dy / d * step; }
+  }
+  game.seeds = game.seeds.filter(s => !s.done);
+}
+
+function moveBits(dt) {
+  for (const b of game.bits) {
+    b.x += b.vx * dt; b.y += b.vy * dt; b.turn += dt * 2; b.life -= dt * b.fade;
+  }
+  game.bits = game.bits.filter(b => b.life > 0);
+}
+
+function update(dt) {
+  game.shake = Math.max(0, game.shake - dt * 4);
+  if (game.freeze > 0) { game.freeze -= dt; return; }
+  game.clock += dt;
+  shapeGround(dt);
+  moveBits(dt);
+
+  if (game.state === 'over') {
+    game.overTime += dt;
+    keepOnGround(game.player);
+    game.player.size = Math.max(0, 1 - game.overTime * 2.5);
+    return;
+  }
+
+  movePlayer(dt);
+  if (game.state !== 'play') return;
+
+  game.time += dt;
+  game.hint = Math.max(0, game.hint - dt * 1.5);
+  game.player.safe = Math.max(0, game.player.safe - dt);
+
+  game.spawnIn -= dt;
+  if (game.spawnIn <= 0) {
+    const s = CFG.spawn, k = Math.min(1, game.time / s.rampTime);
+    game.spawnIn += s.slowest + (s.fastest - s.slowest) * k;
+    spawnEnemy();
+  }
+
+  moveEnemies(dt);
+  shoot(dt);
+  moveShots(dt);
+  moveSeeds(dt);
+
+  if (game.player.safe <= 0) {
+    const p = game.player, touch = CFG.player.radius + CFG.enemy.radius - 4;
+    const e = game.enemies.find(e => Math.hypot(e.x - p.x, e.y - p.y) < touch);
+    if (e) hitPlayer(e);
+  }
+}
+
+// ---------- Draw ----------
+function groundPath(k) {
+  ctx.beginPath();
+  // Curves through the midpoints keep the edge soft.
+  for (let i = 0; i <= N; i++) {
+    const a = (i % N) / N * TAU, b = ((i + 1) % N) / N * TAU;
+    const ra = ground.rim[i % N] * k, rb = ground.rim[(i + 1) % N] * k;
+    const x = CX + Math.cos(a) * ra, y = CY + Math.sin(a) * ra;
+    const mx = (x + CX + Math.cos(b) * rb) / 2, my = (y + CY + Math.sin(b) * rb) / 2;
+    if (i === 0) ctx.moveTo(mx, my); else ctx.quadraticCurveTo(x, y, mx, my);
+  }
+  ctx.closePath();
+}
+
+function drawGround() {
+  if (ground.size < 1) return;
+  const reach = ground.size + 330;
+  const light = ctx.createRadialGradient(CX, CY, ground.size * 0.6, CX, CY, reach);
+  light.addColorStop(0, `rgba(190, 30, 38, ${0.30 + ground.glow * 0.12})`);
+  light.addColorStop(1, 'rgba(190, 30, 38, 0)');
+  ctx.fillStyle = light;
+  ctx.fillRect(CX - reach, CY - reach, reach * 2, reach * 2);
+
+  groundPath(1);
+  ctx.fillStyle = COLOR.ground;
+  ctx.fill();
+  ctx.lineWidth = 5 + ground.glow * 5;
+  ctx.strokeStyle = COLOR.rim;
+  ctx.stroke();
+
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = COLOR.line;
+  for (const k of [0.82, 0.62, 0.41, 0.2]) { groundPath(k); ctx.stroke(); }
+}
+
+function drawBits() {
+  for (const b of game.bits) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, b.life * 1.4);
+    ctx.translate(b.x, b.y);
+    ctx.rotate(b.turn);
+    ctx.fillStyle = b.color;
+    const s = b.size * (0.4 + b.life * 0.6);
+    ctx.fillRect(-s / 2, -s / 2, s, s);
+    ctx.restore();
+  }
+}
+
+function drawEnemy(e) {
+  const r = CFG.enemy.radius;
+  const far = Math.hypot(e.x - CX, e.y - CY);
+  let alpha = Math.min(1, Math.max(0, (CFG.spawn.distance - far) / 260));   // steps out of the dark
+  if (game.state === 'over') alpha *= Math.max(0, 1 - game.overTime * 1.6);
+  if (alpha <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(e.x, e.y);
+  ctx.rotate(e.face);
+  ctx.beginPath();
+  ctx.moveTo(r * 1.35, 0);
+  ctx.lineTo(-r * 0.85, r);
+  ctx.lineTo(-r * 0.4, 0);
+  ctx.lineTo(-r * 0.85, -r);
+  ctx.closePath();
+  ctx.fillStyle = e.flash > 0 ? COLOR.bone : COLOR.dark;
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = COLOR.rim;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawShots() {
+  ctx.strokeStyle = COLOR.bone;
+  ctx.lineWidth = 6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (const s of game.shots) {
+    ctx.moveTo(s.x, s.y);
+    ctx.lineTo(s.x - s.vx * 0.014, s.y - s.vy * 0.014);
+  }
+  ctx.stroke();
+}
+
+function drawSeeds() {
+  ctx.fillStyle = COLOR.rim;
+  for (const s of game.seeds) {
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, 9, 0, TAU);
+    ctx.fill();
+  }
+}
+
+function drawPlayer() {
+  const p = game.player, r = CFG.player.radius * p.size;
+  if (r <= 0) return;
+  // Blink while safe after a hit.
+  ctx.globalAlpha = p.safe > 0 && game.state === 'play' && Math.floor(p.safe * 12) % 2 ? 0.35 : 1;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r, 0, TAU);
+  ctx.fillStyle = COLOR.bone;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(p.x + Math.cos(p.aim) * r * 0.42, p.y + Math.sin(p.aim) * r * 0.42, r * 0.34, 0, TAU);
+  ctx.fillStyle = COLOR.dark;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+function text(str, y, size, alpha, color) {
+  if (alpha <= 0) return;
+  ctx.globalAlpha = Math.min(1, alpha);
+  ctx.font = `600 ${size}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  ctx.fillText(str, CX, y);
+  ctx.globalAlpha = 1;
+}
+
+function draw() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = COLOR.dark;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const s = calmMotion ? 0 : game.shake * 12;
+  const sx = Math.sin(game.shake * 47) * s, sy = Math.cos(game.shake * 61) * s;
+  ctx.setTransform(view.scale, 0, 0, view.scale, view.x + sx * view.scale, view.y + sy * view.scale);
+
+  drawGround();
+  drawBits();
+  drawSeeds();
+  for (const e of game.enemies) drawEnemy(e);
+  drawShots();
+  drawPlayer();
+
+  text('Move with WASD or the arrow keys', 900, 38, game.hint, COLOR.bone);
+  if (game.state === 'over') {
+    const show = 0.25 + game.overTime * 4;
+    text('GAME OVER', CY - 30, 120, show, COLOR.rim);
+    text('Press SPACE to play again', CY + 70, 38, show, COLOR.bone);
+  }
+}
+
+// ---------- Loop ----------
+let last = 0;
+function frame(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  last = now;
+  const steps = Math.max(1, Math.ceil(dt * 90));   // small steps keep the springs stable
+  for (let i = 0; i < steps; i++) update(dt / steps);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+newGame('ready');
+canvas.focus();
+requestAnimationFrame(t => { last = t; frame(t); });
+</script>
+</body>
+</html>
