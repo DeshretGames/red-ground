@@ -93,18 +93,24 @@ with sync_playwright() as p:
     effect('walker','walker',"game.player.x=CX+230;addEnemy('heavy',CX+420,CY);"+go%110,"9-game.enemies[0].hp",lambda a,b:b>=a*1.6,.03)
     effect('burst','burst',"game.player.reload=1e9;const e=addEnemy('normal',CX+200,CY);addEnemy('fast',CX+270,CY+40);addEnemy('normal',CX+150,CY-60);hurt(e,2);"+go%3,"game.enemies.length",lambda a,b:a==2 and b==0,.05)  # the blast chains
     chk('walker does nothing in the middle',ev("quiet('walker'),addEnemy('normal',CX+250,CY),update(1/90),game.player.quick")==False)
-    # ---- drying: a 3 second warning, then a slow loss. moving stops it and heals the cracks ----
-    ev("quiet();game.player.safe=99;game.player.reload=1e9;addEnemy('heavy',CX+500,CY).speed=0"); live="game.cracks.find(c=>c.live)"
-    time.sleep(1.5); pg.screenshot(path=S+'9_dry1.png'); k1=ev(live+".k")
-    chk('cracks start at the feet and are partly out',.2<k1<.8 and ev(live+".x==game.player.x"),k1)
-    until("game.player.still>2.6"); pg.screenshot(path=S+'9_dry2.png'); k2,g=ev("["+live+".k,ground.goal]")
-    chk('cracks spread, still no loss',k2>k1 and g==260,(k2,g))
-    until("game.player.still>4.5"); pg.screenshot(path=S+'9_dry3.png')
-    st,g,k=ev("[game.player.still,ground.goal,"+live+".k]"); want=260-(st-3)*ev("CFG.dry.loss")
-    chk('after 3 s the ground shrinks at the set speed, cracks at the edge',k==1 and abs(g-want)<1 and ev("game.bits.some(b=>b.color==COLOR.clay)"),(g,want))
+    # ---- drying: nothing for 2 s, cracks until 6 s, then a loss that starts gently and grows ----
+    ev("quiet();game.player.safe=99;game.player.reload=1e9;addEnemy('heavy',CX+500,CY).speed=0"); live="game.cracks.find(c=>c.live)"; clay="game.bits.some(b=>b.color==COLOR.clay)"
+    until("game.player.still>1.7"); chk('no cracks in the first 2 s',ev("game.player.still<2&&game.cracks.length==0"))
+    until("game.player.still>3"); pg.screenshot(path=S+'9_dry1.png'); k1=ev(live+".k")
+    chk('cracks start at the feet and are partly out',.15<k1<.5 and ev(live+".x==game.player.x"),k1)
+    until("game.player.still>5.5"); pg.screenshot(path=S+'9_dry2.png'); st,k2,g,c=ev("[game.player.still,"+live+".k,ground.goal,"+clay+"]")
+    chk('cracks spread, still no loss and no crumbling',st<6 and k2>k1 and g==260 and not c,(st,k2,g,c))
+    until("game.player.still>8"); pg.screenshot(path=S+'9_dry3.png')
+    st,g,k,c,lo,hi,ra=ev("[game.player.still,ground.goal,"+live+".k,"+clay+",CFG.dry.lossFrom,CFG.dry.loss,CFG.dry.ramp]"); t=st-6; want=260-(lo*t+(hi-lo)*t*t/2/ra)
+    chk('the loss starts gently and grows, cracks at the edge',k>=1 and abs(g-want)<1 and c and 10<260-g<16,(st,g,want))
     pg.keyboard.down('d'); until("game.player.still<.5"); g1=ev("ground.goal"); time.sleep(.2); k3=ev("Math.max(...game.cracks.map(c=>c.k))"); pg.screenshot(path=S+'9_dry4.png'); time.sleep(.1); pg.keyboard.up('d')
     chk('moving away stops the loss, cracks heal smoothly',0<k3<1 and ev("ground.goal")==g1,(k3,g1)); time.sleep(.7)
-    chk('old cracks are gone',ev("game.cracks.every(c=>c.live&&c.k<.6)"))
+    chk('old cracks are gone',ev("game.cracks.length==0"))
+    ev("game.player.still=0;for(let i=0;i<7*120;i++)update(1/120)"); chk('the next loss starts gently again',4<=g1-ev("ground.goal")<6,g1-ev("ground.goal"))
+    ev("quiet();shapeGround(0)"); a=ev("JSON.stringify(crackLines(CX,CY))"); chk('a new random pattern each time',a!=ev("JSON.stringify(crackLines(CX,CY))"))
+    few=ev("(()=>{let low=1e9;for(const g of [1,30,46,60,90,150,260,400])for(let i=0;i<30;i++){ground.goal=ground.size=g;shapeGround(0);const a=Math.random()*TAU,r=Math.max(0,rimAt(a)-17)*Math.random();const l=crackLines(CX+Math.cos(a)*r,CY+Math.sin(a)*r);low=Math.min(low,l.length);if(l.some(c=>c.points.some(p=>!isFinite(p.x+p.y+p.k))))low=-1}return low})()")
+    chk('a pattern works on any ground size and spot',few>0,few)
+    ms=ev("(()=>{ground.goal=ground.size=400;shapeGround(0);const t=[];for(let i=0;i<41;i++){const a=performance.now();crackLines(CX+i*7,CY);t.push(performance.now()-a)}return t.sort((a,b)=>a-b)[20]})()"); chk('making a pattern fits well inside one frame',ms<8,round(ms,1))
     ev("quiet();game.player.safe=99;game.player.reload=1e9;addEnemy('heavy',CX+500,CY).speed=0")
     for k in 'adadadadad': pg.keyboard.down(k); time.sleep(.42); pg.keyboard.up(k)
     chk('moving keeps it',ev("ground.goal")==260,ev("ground.goal"))
@@ -183,10 +189,18 @@ with sync_playwright() as p:
     out.good=many(16,()=>run(.15));out.slow=many(16,()=>run(.45));return out}""")
     for k,v in r.items(): print(k,'wins',sum(x[0]=='won' for x in v),'of',len(v),'| lost in wave',sorted(x[1] for x in v if x[0]!='won'))
     chk('never moving always loses, in wave 1 or 2',all(x[0]=='over' and x[1]<3 for x in r['idle']),max(x[2] for x in r['idle']))
-    chk('playing wave 1 then never moving loses',sum(x[0]=='won' for x in r['stops'])<=1)   # 2 of 1200 won in a big sample
+    chk('playing wave 1 then never moving loses',sum(x[0]=='won' for x in r['stops'])<=2)   # 4 of 600 won in a big sample
     wins=[x[2] for k in('good','slow') for x in r[k] if x[0]=='won']
     chk('a win takes about 3 minutes',wins and all(150<x<200 for x in wins),wins)
     chk('a good player can win',sum(x[0]=='won' for x in r['good'])>=8)
+    # a player who keeps dodging rarely sees cracks
+    seen=ev('''()=>[.15,.45].map(lag=>{let all=0,crack=0;for(let n=0;n<6;n++){newGame('play');held.clear();let think=0,i=0;
+      while((game.state==='play'||game.state==='choose')&&i++<60000){if(game.state==='choose'){pickUpgrade(Math.floor(Math.random()*3));continue}
+        think-=1/60;if(think<=0){think=lag;held.clear();const p=game.player;let fx=0,fy=0;
+          for(const e of game.enemies){const dx=p.x-e.x,dy=p.y-e.y,d=Math.hypot(dx,dy),q=300+e.radius;if(d<q){fx+=dx/d*(q-d);fy+=dy/d*(q-d)}}
+          fx+=(CX-p.x)*.35;fy+=(CY-p.y)*.35;if(fx>12)held.add('KeyD');if(fx<-12)held.add('KeyA');if(fy>12)held.add('KeyS');if(fy<-12)held.add('KeyW')}
+        update(1/120);update(1/120);all++;if(game.cracks.length)crack++}}held.clear();return Math.round(crack/all*1000)/10})''')
+    chk('a dodging player rarely sees cracks (% of the time)',all(x<6 for x in seen),seen)
     # mid-game view + frame cost
     ev("quiet('twin','trail','ring','burst');startWave(4);ground.goal=380;game.player.safe=999;for(let i=0;i<1300;i++){held.clear();held.add(['KeyW','KeyD','KeyS','KeyA'][Math.floor(i/55)%4]);update(1/90)}held.clear()")
     pg.screenshot(path=S+'6_mid.png')

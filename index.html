@@ -2,6 +2,7 @@
 <!--
   Red Ground (working title), by Deshret Games
 
+  v0.3.1  Drying waits longer, starts gently and looks like real dry clay (uneven plates, no web).
   v0.3  Drying is slow and clear: cracks and pale clay warn first, then the edge crumbles.
         Pause (P or ESC, or losing focus), wave progress bar, owned upgrades and real numbers.
         Skipped on purpose: sound, new enemies, new upgrades, wave changes.
@@ -51,8 +52,9 @@ const CFG = {
   ],
   waveEndPause: 0.6,
   // Stay on one spot while enemies are near and the ground dries under you.
-  // show: cracks start. wait: they reach the edge and the loss starts. loss: ground per second. heal: seconds.
-  dry: { spot: 70, show: 0.4, wait: 3, loss: 16, danger: 520, heal: 0.8 },
+  // show: cracks start. wait: they reach the edge and the loss starts. heal: seconds to close.
+  // The loss (ground per second) starts at lossFrom and grows evenly to loss over ramp seconds.
+  dry: { spot: 70, show: 2, wait: 6, lossFrom: 4, loss: 20, ramp: 6, danger: 520, heal: 0.8 },
   pickLock: 0.35,   // the choice ignores keys this long, so a held key cannot pick by mistake
   trail: { gap: 34, radius: 30, life: 1.8, again: 0.35 },
   burst: { radius: 150, damage: 1 },
@@ -337,11 +339,11 @@ function dryGround(dt) {
     if (old) old.live = true;
     else {
       p.spotX = p.x; p.spotY = p.y;   // the cracks start exactly at the feet
-      game.cracks.push({ x: p.x, y: p.y, k: 0, live: true, lines: crackLines() });
+      game.cracks.push({ x: p.x, y: p.y, k: 0, live: true, lines: crackLines(p.x, p.y) });
     }
   }
   if (p.still <= d.wait) return;
-  ground.goal -= d.loss * dt;
+  ground.goal -= (d.lossFrom + (d.loss - d.lossFrom) * Math.min(1, (p.still - d.wait) / d.ramp)) * dt;
   p.crumb -= dt;
   if (p.crumb <= 0) { p.crumb = 0.045; crumble(); }
   checkGround();
@@ -356,35 +358,110 @@ function crumble() {   // one dry piece breaks off the edge
   });
 }
 
-// Cracks are lines of [angle on the edge, 0 at the feet to 1 at the edge], so they
-// always fit the ground, whatever its size and wherever you stand.
-function crackLines() {
-  const lines = [], main = [], rays = 11, turn = Math.random() * TAU;
-  for (let i = 0; i < rays; i++) {   // from the feet to the edge
-    let a = turn + (i + Math.random() * 0.5) / rays * TAU;
-    const line = [];
-    for (let n = 0; n <= 12; n++) {
-      line.push([a, n / 12]);
-      a += (Math.random() - 0.5) * 0.2;
-    }
-    main.push(line);
+// Dry clay breaks into uneven plates: random cells (Voronoi), small at the feet and
+// bigger further out. Returns the cracks between them. Each point is { x, y, k }, where k
+// says when the crack gets there: 0 at the feet, 1 at the edge of the ground.
+const CRACK_WIDTHS = [1.1, 1.6, 2.2];
+
+function crackLines(px, py) {
+  // 1. One seed per plate, a little past the edge in case the ground grows.
+  const seeds = [];
+  for (let i = 0; i < 1200; i++) {
+    const a = Math.random() * TAU, u = Math.random() * 1.35, r = Math.max(120, rimAt(a));   // a tiny ground still needs plates
+    const x = px + (CX + Math.cos(a) * r - px) * u, y = py + (CY + Math.sin(a) * r - py) * u;
+    const space = (32 + 0.17 * Math.hypot(x - px, y - py)) * (0.7 + Math.random() * 0.7);
+    if (seeds.every(s => Math.hypot(s.x - x, s.y - y) > space)) seeds.push({ x, y });
   }
-  // Short cracks join them, so the ground breaks into plates like dry clay.
-  main.forEach((line, i) => {
-    const next = main[(i + 1) % rays], wrap = i === rays - 1 ? TAU : 0;
-    for (let n = 2 + Math.floor(Math.random() * 2); n < 12; n += 2 + Math.floor(Math.random() * 2)) {
-      const from = line[n], to = next[Math.min(12, Math.max(1, n + Math.floor(Math.random() * 3) - 1))];
-      const mid = [(from[0] + to[0] + wrap) / 2, (from[1] + to[1]) / 2 + (Math.random() - 0.5) * 0.07];
-      lines.push([from, mid, [to[0] + wrap, to[1]]]);
+
+  // 2. Cut each plate out of a big square, nearest neighbours first. Each side remembers
+  //    its neighbour, so a corner is known by the three plates that meet there.
+  const corners = new Map(), cracks = [];
+  const corner = (i, a, b, x, y) => {
+    const key = [i, a, b].sort((m, n) => m - n).join();
+    if (!corners.has(key)) corners.set(key, { x, y, links: [], k: Infinity });
+    return corners.get(key);
+  };
+  seeds.forEach((s, i) => {
+    let cell = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y], n) => ({ x: s.x + x * 2000, y: s.y + y * 2000, side: -1 - n }));
+    const others = seeds.map((o, j) => ({ o, j, d: Math.hypot(o.x - s.x, o.y - s.y) })).filter(n => n.j !== i).sort((a, b) => a.d - b.d);
+    for (const { o, j, d } of others) {
+      if (d > 2 * Math.max(...cell.map(c => Math.hypot(c.x - s.x, c.y - s.y)))) break;
+      const nx = (o.x - s.x) / d, ny = (o.y - s.y) / d;
+      const out = c => (c.x - s.x) * nx + (c.y - s.y) * ny - d / 2;
+      const cut = [];
+      cell.forEach((c, n) => {   // c.side is the side from c to the next corner
+        const e = cell[(n + 1) % cell.length], co = out(c), eo = out(e), m = co / (co - eo);
+        if (co <= 0) cut.push(c);
+        if (co <= 0 && eo > 0) cut.push({ x: c.x + (e.x - c.x) * m, y: c.y + (e.y - c.y) * m, side: j });
+        if (co > 0 && eo <= 0) cut.push({ x: c.x + (e.x - c.x) * m, y: c.y + (e.y - c.y) * m, side: c.side });
+      });
+      cell = cut;
     }
+    cell.forEach((c, n) => {
+      if (c.side <= i) return;   // the outer square, or already added by the other plate
+      const before = cell[(n + cell.length - 1) % cell.length], after = cell[(n + 1) % cell.length];
+      const A = corner(i, before.side, c.side, c.x, c.y), B = corner(i, c.side, after.side, after.x, after.y);
+      const crack = { A, B, length: Math.hypot(A.x - B.x, A.y - B.y) };
+      cracks.push(crack);
+      A.links.push(crack);
+      B.links.push(crack);
+    });
   });
-  return main.concat(lines);
+
+  // 3. Grow from the corner nearest the feet, along the cracks, no faster than the drying spreads.
+  const spread = (x, y) => {   // 0 at the feet, 1 at the edge in that direction
+    const d = Math.hypot(x - px, y - py) || 1;
+    let near = 0, far = 1200;
+    for (let i = 0; i < 12; i++) {
+      const m = (near + far) / 2, mx = px + (x - px) / d * m - CX, my = py + (y - py) / d * m - CY;
+      if (Math.hypot(mx, my) < rimAt(Math.atan2(my, mx))) near = m; else far = m;
+    }
+    return d / Math.max(1, far);
+  };
+  const nodes = [...corners.values()], pace = 1 / 900;
+  if (!nodes.length) return [];
+  for (const n of nodes) n.at = spread(n.x, n.y);
+  const first = nodes.reduce((a, b) => Math.hypot(a.x - px, a.y - py) < Math.hypot(b.x - px, b.y - py) ? a : b);
+  first.k = 0;
+  const open = [first];
+  while (open.length) {
+    let n = 0;
+    for (let i = 1; i < open.length; i++) if (open[i].k < open[n].k) n = i;
+    const c = open.splice(n, 1)[0];
+    if (c.done) continue;
+    c.done = true;
+    for (const link of c.links) {
+      const o = link.A === c ? link.B : link.A, k = Math.max(o.at, c.k + link.length * pace);
+      if (!o.done && k < o.k) { o.k = k; o.from = link; open.push(o); }
+    }
+  }
+
+  // 4. Slightly jagged lines. A few thin out and stop before they join another.
+  return cracks.filter(c => Math.min(c.A.k, c.B.k) < 1.3).map(c => {
+    const [a, b] = c.A.k <= c.B.k ? [c.A, c.B] : [c.B, c.A];
+    const stops = b.from !== c && c.length > 24 && Math.random() < 0.4;
+    const end = stops ? 0.4 + Math.random() * 0.3 : 1, k1 = Math.max(b.k, a.k + c.length * pace);
+    const parts = Math.max(1, Math.round(c.length * end / 11)), points = [];
+    for (let i = 0; i <= parts; i++) {
+      const t = i / parts * end, off = i === 0 || (i === parts && !stops) ? 0 : (Math.random() - 0.5) * 5;
+      points.push({
+        x: a.x + (b.x - a.x) * t - (b.y - a.y) / c.length * off,
+        y: a.y + (b.y - a.y) * t + (b.x - a.x) / c.length * off,
+        k: a.k + (k1 - a.k) * t,
+      });
+    }
+    return { points, stops, width: Math.floor(Math.random() * 3) };
+  });
 }
 
-// k is how far the drying has spread: 0 at the feet, 1 at the edge.
+// k is how far the drying has spread: 0 at the feet, 1 at the edge. It runs on a little
+// past 1, so ground won meanwhile cracks too.
 function moveCracks(dt) {
-  const d = CFG.dry, now = Math.min(1, (game.player.still - d.show) / (d.wait - d.show));
-  for (const c of game.cracks) c.k = Math.max(c.live && game.state === 'play' ? now : 0, c.k - dt / d.heal);
+  const d = CFG.dry, now = Math.min(1.3, (game.player.still - d.show) / (d.wait - d.show));
+  for (const c of game.cracks) {
+    const dries = c.live && game.state === 'play';
+    c.k = Math.max(dries ? now : 0, Math.min(c.k, dries ? 1.3 : 1) - dt / d.heal);
+  }
   game.cracks = game.cracks.filter(c => c.live || c.k > 0);
 }
 
@@ -642,15 +719,17 @@ function drawGround() {
   ctx.strokeStyle = COLOR.rim;
   if (game.has.ring) { ctx.strokeStyle = COLOR.fire; ctx.lineWidth += 7; }
   ctx.stroke();
-  const dry = Math.max(0, ...game.cracks.map(c => c.k));
-  ctx.globalAlpha = dry ** 5 * 0.85;   // the bright edge goes dull only when the drying gets there
+  const dry = Math.min(1, Math.max(0, ...game.cracks.map(c => c.k)));
+  ctx.globalAlpha = dry ** 5 * 0.4;   // the bright edge goes dull only when the drying gets there
   ctx.strokeStyle = COLOR.clay;
   ctx.stroke();
   ctx.globalAlpha = 1;
 
   ctx.lineWidth = 3;
   ctx.strokeStyle = COLOR.line;
+  ctx.globalAlpha = 1 - dry * 0.75;   // the soft rings step back, so only cracks read as cracks
   for (const k of [0.82, 0.62, 0.41, 0.2]) { groundPath(k); ctx.stroke(); }
+  ctx.globalAlpha = 1;
 }
 
 function drawBits() {
@@ -669,30 +748,49 @@ function drawBits() {
 function drawDry() {
   for (const c of game.cracks) {
     if (c.k <= 0) continue;
-    // Pale clay spreads out from the feet with a soft front.
+    // A light clay fade spreads out from the feet. A few faint layers make its front soft.
+    const k = Math.min(1, c.k);
     ctx.fillStyle = COLOR.clay;
-    ctx.globalAlpha = 0.12 + 0.17 * c.k;
-    for (const j of [0, 0.09, 0.18, 0.27, 0.36]) { groundPath(c.k * (1 - j * (1 - c.k ** 4)), c.x, c.y); ctx.fill(); }
+    ctx.globalAlpha = 0.032 + 0.042 * k;
+    for (let j = 0; j < 6; j++) { groundPath(k * (1 - j * 0.09 * (1 - k ** 4)), c.x, c.y); ctx.fill(); }
 
-    ctx.globalAlpha = Math.min(1, 0.4 + c.k);
+    ctx.save();
+    groundPath(1);
+    ctx.clip();
+    ctx.globalAlpha = 0.9;
     ctx.strokeStyle = COLOR.crack;
-    ctx.lineCap = 'round';
-    const at = (a, t) => {
-      const r = rimAt(a);
-      return [c.x + (CX + Math.cos(a) * r - c.x) * t, c.y + (CY + Math.sin(a) * r - c.y) * t];
-    };
-    for (const line of c.lines) for (let i = 1; i < line.length; i++) {
-      const [a0, t0] = line[i - 1], [a1, t1] = line[i];
-      if (t0 >= c.k) break;
-      const part = t1 > t0 ? Math.min(1, (c.k - t0) / (t1 - t0)) : 1;
-      ctx.lineWidth = 3.6 - 1.4 * t0;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    CRACK_WIDTHS.forEach((width, w) => {   // one path per width keeps this cheap
       ctx.beginPath();
-      ctx.moveTo(...at(a0, t0));
-      ctx.lineTo(...at(a0 + (a1 - a0) * part, t0 + (t1 - t0) * part));
+      for (const line of c.lines) {
+        const p = line.points;
+        if (line.width !== w || p[0].k >= c.k) continue;
+        ctx.moveTo(p[0].x, p[0].y);
+        // A crack that stops draws its second half thinner, below.
+        for (let i = 1; i < (line.stops ? Math.ceil(p.length / 2) : p.length); i++) if (!crackTo(p[i - 1], p[i], c.k)) break;
+      }
+      ctx.lineWidth = width;
       ctx.stroke();
+    });
+    ctx.beginPath();
+    for (const { points: p, stops } of c.lines) {
+      const half = Math.max(1, Math.ceil(p.length / 2));
+      if (!stops || p[half - 1].k >= c.k) continue;
+      ctx.moveTo(p[half - 1].x, p[half - 1].y);
+      for (let i = half; i < p.length; i++) if (!crackTo(p[i - 1], p[i], c.k)) break;
     }
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    ctx.restore();
   }
   ctx.globalAlpha = 1;
+}
+
+// Draws one piece as far as the crack has grown. False when it stops inside this piece.
+function crackTo(a, b, k) {
+  const part = b.k > a.k ? Math.min(1, (k - a.k) / (b.k - a.k)) : 1;
+  ctx.lineTo(a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part);
+  return part === 1;
 }
 
 function drawFire() {
