@@ -2,6 +2,9 @@
 <!--
   Red Ground (working title), by Deshret Games
 
+  v0.2  5 waves, 3 enemies (normal, fast, heavy), pick 1 of 3 upgrades, win screen.
+        The ground dries if you stay on one spot, so standing still always loses.
+        Skipped on purpose: sound (needs review by ear), story, unlocks, saved progress.
   v0.1  Movement, living ground, one enemy, game over, restart.
         Skipped on purpose: waves, more enemies, upgrades (v0.2), sound (needs review by ear).
 -->
@@ -23,11 +26,40 @@
 
 // ---------- Settings: every number that changes how the game feels ----------
 const CFG = {
-  ground: { start: 260, max: 400, hitLoss: 52, killGain: 8, gone: 45 },
+  ground: { start: 260, max: 400, gone: 45 },
   player: { radius: 17, speed: 430, accel: 16, safeTime: 0.8 },
   gun:    { range: 300, delay: 0.42, speed: 1200, damage: 1 },
-  enemy:  { radius: 20, speed: 165, hp: 2 },
-  spawn:  { distance: 900, first: 0.4, slowest: 0.75, fastest: 0.5, rampTime: 60 },
+  // loss: ground lost when it touches you. gain: ground won when it dies. push: how far shots shove it.
+  enemy: {
+    normal: { radius: 20, speed: 165, hp: 2, loss: 60, gain: 4,  push: 1 },
+    fast:   { radius: 13, speed: 300, hp: 1, loss: 52, gain: 2,  push: 1 },
+    heavy:  { radius: 42, speed: 95,  hp: 9, loss: 110, gain: 10, push: 0.15 },
+  },
+  spawnDistance: 900,
+  // Each wave sends these enemies over this many seconds. It ends when all are dead.
+  waves: [
+    { seconds: 26, normal: 25 },
+    { seconds: 28, normal: 34, fast: 12 },
+    { seconds: 29, normal: 42, fast: 22, heavy: 8 },
+    { seconds: 30, normal: 80, fast: 60, heavy: 20 },
+    { seconds: 32, normal: 130, fast: 115, heavy: 44 },
+  ],
+  waveEndPause: 0.6,
+  // Stay on one spot while enemies are near and the ground dries under you.
+  dry: { spot: 70, wait: 1.6, loss: 26, danger: 520 },
+  pickLock: 0.35,   // the choice ignores keys this long, so a held key cannot pick by mistake
+  trail: { gap: 34, radius: 30, life: 1.8, again: 0.35 },
+  burst: { radius: 150, damage: 1 },
+  edgeWalk: { reach: 95, rate: 2 },
+};
+
+const UPGRADES = {
+  twin:   { name: 'TWIN SHOT',    line: 'You shoot two enemies at once.' },
+  pierce: { name: 'PIERCE',       line: 'Strong shots that go through enemies.' },
+  trail:  { name: 'FIRE TRAIL',   line: 'Moving leaves fire that burns enemies.' },
+  ring:   { name: 'RING OF FIRE', line: 'Enemies lose half their health crossing your edge.' },
+  walker: { name: 'EDGE WALKER',  line: 'You shoot twice as fast near the edge.' },
+  burst:  { name: 'BURST',        line: 'Killed enemies explode.' },
 };
 
 const COLOR = {
@@ -36,6 +68,7 @@ const COLOR = {
   line:   '#86141c',
   rim:    '#ff4b3e',
   bone:   '#f6e9dc',
+  fire:   '#ffa53a',   // everything your upgrades burn
 };
 
 const W = 1920, H = 1080, CX = W / 2, CY = H / 2, TAU = Math.PI * 2;
@@ -71,7 +104,13 @@ addEventListener('keydown', e => {
   if (DIRS[e.code]) { held.add(e.code); e.preventDefault(); }
   if (e.code === 'Space') {
     e.preventDefault();
-    if (game.state === 'over' && !e.repeat) newGame('play');
+    if ((game.state === 'over' || game.state === 'won') && !e.repeat) { newGame('play'); return; }
+  }
+  if (game.state === 'choose' && !e.repeat && game.chooseTime > CFG.pickLock) {
+    const n = /^(?:Digit|Numpad)([123])$/.exec(e.code);
+    if (n) pickUpgrade(n[1] - 1);
+    else if (e.code === 'Space' || e.code === 'Enter') pickUpgrade(game.cursor);
+    else if (DIRS[e.code]) game.cursor = Math.min(2, Math.max(0, game.cursor + DIRS[e.code][0]));
   }
 });
 addEventListener('keyup', e => held.delete(e.code));
@@ -79,16 +118,19 @@ addEventListener('blur', () => held.clear());
 addEventListener('pointerdown', () => canvas.focus());
 
 // ---------- Game state ----------
-// state: 'ready' (waiting for the first move), 'play', 'over'
+// state: 'ready' (waiting for the first move), 'play', 'choose' (picking an upgrade), 'over', 'won'
 let game;
 
 function newGame(state) {
   game = {
     state, time: 0, clock: game ? game.clock : 0,
-    spawnIn: CFG.spawn.first, freeze: 0, shake: 0, hint: state === 'ready' ? 1 : 0, overTime: 0,
-    player: { x: CX, y: CY, vx: 0, vy: 0, safe: 0, reload: 0, aim: 0, size: 1 },
-    enemies: [], shots: [], seeds: [], bits: [],
+    freeze: 0, shake: 0, hint: state === 'ready' ? 1 : 0, overTime: 0,
+    player: { x: CX, y: CY, vx: 0, vy: 0, safe: 0, reload: 0, aim: 0, size: 1, spotX: CX, spotY: CY, still: 0 },
+    enemies: [], shots: [], seeds: [], bits: [], fires: [], blasts: [],
+    wave: 0, waveTime: 0, queue: [], endIn: 0,
+    has: {}, offer: [], cursor: 0, chooseTime: 0, wonTime: 0,
   };
+  startWave(0);
   ground.goal = CFG.ground.start;
   ground.size = state === 'ready' ? CFG.ground.start : 0;   // on restart the ground opens up fast
   ground.glow = 0;
@@ -144,12 +186,76 @@ function pushRim(angle, force) {
 }
 
 // ---------- Rules ----------
-function spawnEnemy() {
-  const a = Math.random() * TAU, d = CFG.spawn.distance;
-  game.enemies.push({
-    x: CX + Math.cos(a) * d, y: CY + Math.sin(a) * d,
-    kx: 0, ky: 0, hp: CFG.enemy.hp, flash: 0, face: a + Math.PI,
-  });
+function startWave(n) {
+  const w = CFG.waves[n];
+  game.wave = n;
+  game.waveTime = 0;
+  game.endIn = CFG.waveEndPause;
+  game.queue = [];
+  for (const type in CFG.enemy) {
+    const count = w[type] || 0;
+    // Heavies are slow, so they set out early enough not to drag the wave out.
+    const span = w.seconds * (type === 'heavy' ? 0.7 : 1);
+    for (let i = 0; i < count; i++) {
+      game.queue.push({ type, at: 0.4 + (i + Math.random() * 0.8) / count * span });
+    }
+  }
+  game.queue.sort((a, b) => a.at - b.at);
+}
+
+function addEnemy(type, x, y) {
+  const e = { type, ...CFG.enemy[type], x, y, kx: 0, ky: 0, flash: 0, burnIn: 0, ringed: false, face: 0 };
+  game.enemies.push(e);
+  return e;
+}
+
+function spawnEnemy(type) {
+  const a = Math.random() * TAU, d = CFG.spawnDistance;
+  addEnemy(type, CX + Math.cos(a) * d, CY + Math.sin(a) * d);
+}
+
+function runWave(dt) {
+  game.waveTime += dt;
+  while (game.queue.length && game.queue[0].at <= game.waveTime) spawnEnemy(game.queue.shift().type);
+  if (game.queue.length || game.enemies.length || game.seeds.length) return;
+  game.endIn -= dt;
+  if (game.endIn > 0) return;
+  if (game.wave === CFG.waves.length - 1) win(); else offerUpgrades();
+}
+
+function offerUpgrades() {
+  const left = Object.keys(UPGRADES).filter(id => !game.has[id]);
+  for (let i = left.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [left[i], left[j]] = [left[j], left[i]];
+  }
+  game.offer = left.slice(0, 3);
+  game.cursor = 1;
+  game.chooseTime = 0;
+  game.state = 'choose';
+}
+
+function pickUpgrade(i) {
+  game.has[game.offer[i]] = true;
+  game.offer = [];
+  game.shots = [];
+  game.fires = [];
+  game.player.vx = game.player.vy = 0;
+  game.state = 'play';
+  startWave(game.wave + 1);
+}
+
+function win() {
+  game.state = 'won';
+  ground.goal = 1700;   // the red ground takes the whole screen
+  ground.glow = 1;
+}
+
+function hurt(e, damage) {
+  if (e.hp <= 0) return;
+  e.hp -= damage;
+  e.flash = 0.08;
+  if (e.hp <= 0) killEnemy(e);
 }
 
 function hitPlayer(enemy) {
@@ -158,7 +264,7 @@ function hitPlayer(enemy) {
 
   // The lost ring breaks away into the dark.
   for (let i = 0; i < N; i += 2) {
-    const b = i / N * TAU, r = g.rim[i] - Math.random() * CFG.ground.hitLoss;
+    const b = i / N * TAU, r = g.rim[i] - Math.random() * enemy.loss;
     const v = 40 + Math.random() * 130;
     game.bits.push({
       x: CX + Math.cos(b) * r, y: CY + Math.sin(b) * r,
@@ -168,7 +274,7 @@ function hitPlayer(enemy) {
     });
   }
 
-  g.goal -= CFG.ground.hitLoss;
+  g.goal -= enemy.loss;
   pushRim(a, -420);
   p.safe = CFG.player.safeTime;
   game.freeze = 0.07;
@@ -179,15 +285,26 @@ function hitPlayer(enemy) {
     const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
     if (d < 170) { e.kx += dx / d * 620; e.ky += dy / d * 620; }
   }
-  if (g.goal < CFG.ground.gone) {
-    g.goal = 0;
-    game.state = 'over';
-  }
+  checkGround();
+}
+
+function checkGround() {
+  if (ground.goal >= CFG.ground.gone) return;
+  ground.goal = 0;
+  game.state = 'over';
+}
+
+function dryGround(dt) {
+  const p = game.player, d = CFG.dry;
+  if (Math.hypot(p.x - p.spotX, p.y - p.spotY) > d.spot) { p.spotX = p.x; p.spotY = p.y; p.still = 0; }
+  if (!game.enemies.some(e => Math.hypot(e.x - p.x, e.y - p.y) < d.danger)) { p.still = 0; return; }
+  p.still += dt;
+  if (p.still > d.wait) { ground.goal -= d.loss * dt; checkGround(); }
 }
 
 function killEnemy(e) {
   const a = Math.atan2(e.y - CY, e.x - CX);
-  game.seeds.push({ x: e.x, y: e.y, angle: a, speed: 260 });
+  game.seeds.push({ x: e.x, y: e.y, angle: a, speed: 260, gain: e.gain });
   for (let i = 0; i < 7; i++) {
     const b = Math.random() * TAU, v = 80 + Math.random() * 220;
     game.bits.push({
@@ -195,10 +312,16 @@ function killEnemy(e) {
       size: 4 + Math.random() * 7, turn: b, life: 1, fade: 2.6, color: COLOR.rim,
     });
   }
+  if (game.has.burst) {
+    game.blasts.push({ x: e.x, y: e.y, life: 1 });
+    for (const o of game.enemies) {
+      if (o !== e && Math.hypot(o.x - e.x, o.y - e.y) < CFG.burst.radius + o.radius) hurt(o, CFG.burst.damage);
+    }
+  }
 }
 
-function feedGround(angle) {
-  ground.goal = Math.min(CFG.ground.max, ground.goal + CFG.ground.killGain);
+function feedGround(angle, gain = CFG.enemy.normal.gain) {
+  ground.goal = Math.min(CFG.ground.max, ground.goal + gain);
   ground.glow = 1;
   pushRim(angle, 300);
 }
@@ -233,37 +356,72 @@ function keepOnGround(p) {
   }
 }
 
+function onEdge() {
+  const p = game.player, ox = p.x - CX, oy = p.y - CY;
+  return rimAt(Math.atan2(oy, ox)) - Math.hypot(ox, oy) < CFG.edgeWalk.reach;
+}
+
 function shoot(dt) {
   const p = game.player;
-  let target = null, best = CFG.gun.range;
-  for (const e of game.enemies) {
-    const d = Math.hypot(e.x - p.x, e.y - p.y);
-    if (d < best) { best = d; target = e; }
-  }
+  const gap = e => Math.hypot(e.x - p.x, e.y - p.y) - e.radius;
+  const near = game.enemies.filter(e => gap(e) < CFG.gun.range - 20).sort((a, b) => gap(a) - gap(b));
+  const target = near[0];
   if (target) p.aim = Math.atan2(target.y - p.y, target.x - p.x);
-  p.reload -= dt;
+  p.quick = !!game.has.walker && onEdge();
+  p.reload -= dt * (p.quick ? CFG.edgeWalk.rate : 1);
   if (target && p.reload <= 0) {
     p.reload = CFG.gun.delay;
-    const c = Math.cos(p.aim), s = Math.sin(p.aim), r = CFG.player.radius;
-    game.shots.push({ x: p.x + c * r, y: p.y + s * r, vx: c * CFG.gun.speed, vy: s * CFG.gun.speed, life: 0.6 });
+    for (const e of near.slice(0, game.has.twin ? 2 : 1)) {
+      const a = Math.atan2(e.y - p.y, e.x - p.x);
+      const c = Math.cos(a), s = Math.sin(a), r = CFG.player.radius;
+      game.shots.push({ x: p.x + c * r, y: p.y + s * r, vx: c * CFG.gun.speed, vy: s * CFG.gun.speed, life: 0.6, hit: [] });
+    }
+  }
+}
+
+function layFire(dt) {
+  const p = game.player, last = game.fires[game.fires.length - 1];
+  if (game.has.trail && Math.hypot(p.vx, p.vy) > 60 && !(last && Math.hypot(last.x - p.x, last.y - p.y) < CFG.trail.gap)) {
+    game.fires.push({ x: p.x, y: p.y, life: CFG.trail.life });
+  }
+  for (const f of game.fires) f.life -= dt;
+  game.fires = game.fires.filter(f => f.life > 0);
+}
+
+function burnEnemies(dt) {
+  for (const e of game.enemies) {
+    if (e.hp <= 0) continue;
+    e.burnIn -= dt;
+    if (e.burnIn <= 0 && game.fires.some(f => Math.hypot(f.x - e.x, f.y - e.y) < CFG.trail.radius + e.radius)) {
+      e.burnIn = CFG.trail.again;
+      hurt(e, 1);
+    }
+    if (game.has.ring && !e.ringed) {
+      const ox = e.x - CX, oy = e.y - CY, a = Math.atan2(oy, ox);
+      if (Math.hypot(ox, oy) < rimAt(a)) {
+        e.ringed = true;
+        pushRim(a, 160);
+        hurt(e, CFG.enemy[e.type].hp / 2);
+      }
+    }
   }
 }
 
 function moveEnemies(dt) {
-  const p = game.player, list = game.enemies, size = CFG.enemy.radius;
+  const p = game.player, list = game.enemies;
   for (const e of list) {
     const a = Math.atan2(p.y - e.y, p.x - e.x);
     e.face = a;
     e.flash = Math.max(0, e.flash - dt);
-    e.x += (Math.cos(a) * CFG.enemy.speed + e.kx) * dt;
-    e.y += (Math.sin(a) * CFG.enemy.speed + e.ky) * dt;
+    e.x += (Math.cos(a) * e.speed + e.kx) * dt;
+    e.y += (Math.sin(a) * e.speed + e.ky) * dt;
     const slow = Math.exp(-6 * dt);
     e.kx *= slow; e.ky *= slow;
   }
   // Keep them from stacking on one spot.
   for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
     const a = list[i], b = list[j], dx = b.x - a.x, dy = b.y - a.y;
-    const d = Math.hypot(dx, dy) || 0.01, over = size * 2 - d;
+    const d = Math.hypot(dx, dy) || 0.01, over = a.radius + b.radius - d;
     if (over > 0) {
       const k = over * 0.5 * Math.min(1, dt * 12) / d;
       a.x -= dx * k; a.y -= dy * k; b.x += dx * k; b.y += dy * k;
@@ -272,17 +430,14 @@ function moveEnemies(dt) {
 }
 
 function moveShots(dt) {
-  const reach = CFG.enemy.radius + 6;
   for (const s of game.shots) {
     s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
     for (const e of game.enemies) {
-      if (e.hp > 0 && Math.hypot(e.x - s.x, e.y - s.y) < reach) {
-        s.life = 0;
-        e.hp -= CFG.gun.damage;
-        e.flash = 0.08;
-        e.kx += s.vx * 0.12; e.ky += s.vy * 0.12;
-        if (e.hp <= 0) killEnemy(e);
-        break;
+      if (e.hp > 0 && !s.hit.includes(e) && Math.hypot(e.x - s.x, e.y - s.y) < e.radius + 6) {
+        e.kx += s.vx * 0.12 * e.push; e.ky += s.vy * 0.12 * e.push;
+        hurt(e, CFG.gun.damage * (game.has.pierce ? 2 : 1));
+        s.hit.push(e);
+        if (!game.has.pierce) { s.life = 0; break; }
       }
     }
   }
@@ -296,7 +451,7 @@ function moveSeeds(dt) {
     const r = rimAt(s.angle);
     const dx = CX + Math.cos(s.angle) * r - s.x, dy = CY + Math.sin(s.angle) * r - s.y;
     const d = Math.hypot(dx, dy), step = s.speed * dt;
-    if (d <= step + 4) { s.done = true; feedGround(s.angle); }
+    if (d <= step + 4) { s.done = true; feedGround(s.angle, s.gain); }
     else { s.x += dx / d * step; s.y += dy / d * step; }
   }
   game.seeds = game.seeds.filter(s => !s.done);
@@ -307,6 +462,8 @@ function moveBits(dt) {
     b.x += b.vx * dt; b.y += b.vy * dt; b.turn += dt * 2; b.life -= dt * b.fade;
   }
   game.bits = game.bits.filter(b => b.life > 0);
+  for (const b of game.blasts) b.life -= dt * 3.5;
+  game.blasts = game.blasts.filter(b => b.life > 0);
 }
 
 function update(dt) {
@@ -323,6 +480,14 @@ function update(dt) {
     return;
   }
 
+  if (game.state === 'choose') { game.chooseTime += dt; return; }
+  if (game.state === 'won') {   // walk to the middle, clear of the words
+    const p = game.player, ease = 1 - Math.exp(-5 * dt);
+    game.wonTime += dt;
+    p.x += (CX - p.x) * ease; p.y += (CY - p.y) * ease;
+    return;
+  }
+
   movePlayer(dt);
   if (game.state !== 'play') return;
 
@@ -330,23 +495,20 @@ function update(dt) {
   game.hint = Math.max(0, game.hint - dt * 1.5);
   game.player.safe = Math.max(0, game.player.safe - dt);
 
-  game.spawnIn -= dt;
-  if (game.spawnIn <= 0) {
-    const s = CFG.spawn, k = Math.min(1, game.time / s.rampTime);
-    game.spawnIn += s.slowest + (s.fastest - s.slowest) * k;
-    spawnEnemy();
-  }
-
   moveEnemies(dt);
+  dryGround(dt);
+  layFire(dt);
+  burnEnemies(dt);
   shoot(dt);
   moveShots(dt);
   moveSeeds(dt);
 
   if (game.player.safe <= 0) {
-    const p = game.player, touch = CFG.player.radius + CFG.enemy.radius - 4;
-    const e = game.enemies.find(e => Math.hypot(e.x - p.x, e.y - p.y) < touch);
+    const p = game.player, touch = CFG.player.radius - 4;
+    const e = game.enemies.find(e => Math.hypot(e.x - p.x, e.y - p.y) < touch + e.radius);
     if (e) hitPlayer(e);
   }
+  if (game.state === 'play') runWave(dt);
 }
 
 // ---------- Draw ----------
@@ -377,6 +539,7 @@ function drawGround() {
   ctx.fill();
   ctx.lineWidth = 5 + ground.glow * 5;
   ctx.strokeStyle = COLOR.rim;
+  if (game.has.ring) { ctx.strokeStyle = COLOR.fire; ctx.lineWidth += 7; }
   ctx.stroke();
 
   ctx.lineWidth = 3;
@@ -397,28 +560,75 @@ function drawBits() {
   }
 }
 
+function drawDry() {
+  const p = game.player, k = Math.min(1, (p.still - CFG.dry.wait * 0.5) / 2.5);
+  if (k <= 0 || game.state !== 'play') return;
+  ctx.fillStyle = COLOR.dark;
+  ctx.globalAlpha = 0.35 + k * 0.4;
+  ctx.beginPath();
+  for (let i = 0; i < 48; i++) {   // a dark, uneven patch that spreads from your feet
+    const a = i / 48 * TAU, r = (30 + k * 75) * (0.85 + 0.12 * Math.sin(a * 3 + 1) + 0.08 * Math.sin(a * 7));
+    ctx.lineTo(p.spotX + Math.cos(a) * r, p.spotY + Math.sin(a) * r);
+  }
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+function drawFire() {
+  for (const f of game.fires) {
+    const k = f.life / CFG.trail.life;
+    ctx.globalAlpha = 0.25 + k * 0.6;
+    ctx.fillStyle = COLOR.fire;
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, CFG.trail.radius * (0.25 + k * 0.45) * (1 + 0.15 * Math.sin(game.clock * 18 + f.x)), 0, TAU);
+    ctx.fill();
+  }
+  ctx.strokeStyle = COLOR.fire;
+  for (const b of game.blasts) {
+    ctx.globalAlpha = b.life;
+    ctx.lineWidth = 3 + b.life * 12;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, CFG.burst.radius * (1 - b.life * b.life), 0, TAU);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// Normal: arrowhead. Fast: small thin needle. Heavy: big six-sided block.
+const SHAPES = {
+  normal: [[1.3, 0], [-0.85, 1.15], [-0.35, 0], [-0.85, -1.15]],
+  fast:   [[2.9, 0], [-1.9, 0.55], [-1.9, -0.55]],
+  heavy:  [0, 1, 2, 3, 4, 5].map(i => [Math.cos(i * TAU / 6), Math.sin(i * TAU / 6)]),
+};
+
+function enemyPath(shape, r) {
+  ctx.beginPath();
+  for (const [x, y] of shape) ctx.lineTo(x * r, y * r);
+  ctx.closePath();
+}
+
 function drawEnemy(e) {
-  const r = CFG.enemy.radius;
+  const r = e.radius;
   const far = Math.hypot(e.x - CX, e.y - CY);
-  let alpha = Math.min(1, Math.max(0, (CFG.spawn.distance - far) / 260));   // steps out of the dark
+  let alpha = Math.min(1, Math.max(0, (CFG.spawnDistance - far) / 260));   // steps out of the dark
   if (game.state === 'over') alpha *= Math.max(0, 1 - game.overTime * 1.6);
   if (alpha <= 0) return;
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.translate(e.x, e.y);
   ctx.rotate(e.face);
-  ctx.beginPath();
-  ctx.moveTo(r * 1.35, 0);
-  ctx.lineTo(-r * 0.85, r);
-  ctx.lineTo(-r * 0.4, 0);
-  ctx.lineTo(-r * 0.85, -r);
-  ctx.closePath();
+  enemyPath(SHAPES[e.type], r);
   ctx.fillStyle = e.flash > 0 ? COLOR.bone : COLOR.dark;
   ctx.fill();
-  ctx.lineWidth = 4;
+  ctx.lineWidth = e.type === 'heavy' ? 9 : 4;
   ctx.lineJoin = 'round';
   ctx.strokeStyle = COLOR.rim;
   ctx.stroke();
+  if (e.type === 'heavy') {   // the core shrinks as it weakens
+    enemyPath(SHAPES.heavy, r * 0.62 * Math.max(0, e.hp / CFG.enemy.heavy.hp));
+    ctx.fillStyle = COLOR.rim;
+    ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -456,18 +666,55 @@ function drawPlayer() {
   ctx.arc(p.x + Math.cos(p.aim) * r * 0.42, p.y + Math.sin(p.aim) * r * 0.42, r * 0.34, 0, TAU);
   ctx.fillStyle = COLOR.dark;
   ctx.fill();
+  if (p.quick && game.state === 'play') {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r + 9, 0, TAU);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = COLOR.fire;
+    ctx.stroke();
+  }
   ctx.globalAlpha = 1;
 }
 
-function text(str, y, size, alpha, color) {
+function text(str, y, size, alpha, color, x = CX) {
   if (alpha <= 0) return;
   ctx.globalAlpha = Math.min(1, alpha);
   ctx.font = `600 ${size}px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = color;
-  ctx.fillText(str, CX, y);
+  ctx.fillText(str, x, y);
   ctx.globalAlpha = 1;
+}
+
+const CARD = { w: 500, h: 300, gap: 50, top: 400 };
+
+function drawChoice() {
+  const show = Math.min(1, game.chooseTime * 5);
+  ctx.globalAlpha = show * 0.8;
+  ctx.fillStyle = COLOR.dark;
+  ctx.fillRect(-W, -H, W * 3, H * 3);
+  text('CHOOSE ONE', 290, 72, show, COLOR.bone);
+  game.offer.forEach((id, i) => {
+    const up = UPGRADES[id], on = i === game.cursor;
+    const x = CX + (i - 1) * (CARD.w + CARD.gap), y = CARD.top;
+    ctx.globalAlpha = show;
+    ctx.fillStyle = on ? COLOR.ground : COLOR.dark;
+    ctx.fillRect(x - CARD.w / 2, y, CARD.w, CARD.h);
+    ctx.lineWidth = on ? 8 : 4;
+    ctx.strokeStyle = on ? COLOR.rim : COLOR.line;
+    ctx.strokeRect(x - CARD.w / 2, y, CARD.w, CARD.h);
+    text(String(i + 1), y + 50, 40, show, on ? COLOR.bone : COLOR.rim, x);
+    text(up.name, y + 125, 58, show, COLOR.bone, x);
+    const rows = [''];
+    ctx.font = `600 32px ${FONT}`;
+    for (const word of up.line.split(' ')) {
+      const next = (rows[rows.length - 1] + ' ' + word).trim();
+      if (ctx.measureText(next).width > CARD.w - 70) rows.push(word); else rows[rows.length - 1] = next;
+    }
+    rows.forEach((row, n) => text(row, y + 200 + n * 42, 32, show, COLOR.bone, x));
+  });
+  text('Press 1, 2 or 3, or use the arrows and SPACE', 780, 34, show, COLOR.bone);
 }
 
 function draw() {
@@ -480,6 +727,8 @@ function draw() {
   ctx.setTransform(view.scale, 0, 0, view.scale, view.x + sx * view.scale, view.y + sy * view.scale);
 
   drawGround();
+  drawDry();
+  drawFire();
   drawBits();
   drawSeeds();
   for (const e of game.enemies) drawEnemy(e);
@@ -487,6 +736,16 @@ function draw() {
   drawPlayer();
 
   text('Move with WASD or the arrow keys', 900, 38, game.hint, COLOR.bone);
+  if (game.state === 'play' || game.state === 'over') {
+    const fresh = Math.max(0, 1 - Math.max(0, game.waveTime - 1.6));   // bright at first, then steps back
+    text(`WAVE ${game.wave + 1} OF ${CFG.waves.length}`, 60, 44, 0.55 + fresh * 0.45, COLOR.bone);
+  }
+  if (game.state === 'choose') drawChoice();
+  if (game.state === 'won') {
+    const show = game.wonTime * 2.5;
+    text('YOU WIN', CY - 170, 170, show, COLOR.bone);
+    text('Press SPACE to play again', CY + 130, 42, show, COLOR.bone);
+  }
   if (game.state === 'over') {
     const show = 0.25 + game.overTime * 4;
     text('GAME OVER', CY - 30, 120, show, COLOR.rim);
