@@ -93,12 +93,57 @@ with sync_playwright() as p:
     effect('walker','walker',"game.player.x=CX+230;addEnemy('heavy',CX+420,CY);"+go%110,"9-game.enemies[0].hp",lambda a,b:b>=a*1.6,.03)
     effect('burst','burst',"game.player.reload=1e9;const e=addEnemy('normal',CX+200,CY);addEnemy('fast',CX+270,CY+40);addEnemy('normal',CX+150,CY-60);hurt(e,2);"+go%3,"game.enemies.length",lambda a,b:a==2 and b==0,.05)  # the blast chains
     chk('walker does nothing in the middle',ev("quiet('walker'),addEnemy('normal',CX+250,CY),update(1/90),game.player.quick")==False)
-    # staying on one spot dries the ground, moving does not
-    ev("quiet();game.player.safe=99;game.player.reload=1e9;addEnemy('heavy',CX+500,CY)"); time.sleep(2.6); pg.screenshot(path=S+'9_dry.png')
-    chk('standing still dries the ground',ev("ground.goal")<250,ev("ground.goal"))
-    ev("quiet();game.player.safe=99;game.player.reload=1e9;addEnemy('heavy',CX+500,CY)")
-    for k in 'adadad': pg.keyboard.down(k); time.sleep(.42); pg.keyboard.up(k)
+    # ---- drying: a 3 second warning, then a slow loss. moving stops it and heals the cracks ----
+    ev("quiet();game.player.safe=99;game.player.reload=1e9;addEnemy('heavy',CX+500,CY).speed=0"); live="game.cracks.find(c=>c.live)"
+    time.sleep(1.5); pg.screenshot(path=S+'9_dry1.png'); k1=ev(live+".k")
+    chk('cracks start at the feet and are partly out',.2<k1<.8 and ev(live+".x==game.player.x"),k1)
+    until("game.player.still>2.6"); pg.screenshot(path=S+'9_dry2.png'); k2,g=ev("["+live+".k,ground.goal]")
+    chk('cracks spread, still no loss',k2>k1 and g==260,(k2,g))
+    until("game.player.still>4.5"); pg.screenshot(path=S+'9_dry3.png')
+    st,g,k=ev("[game.player.still,ground.goal,"+live+".k]"); want=260-(st-3)*ev("CFG.dry.loss")
+    chk('after 3 s the ground shrinks at the set speed, cracks at the edge',k==1 and abs(g-want)<1 and ev("game.bits.some(b=>b.color==COLOR.clay)"),(g,want))
+    pg.keyboard.down('d'); until("game.player.still<.5"); g1=ev("ground.goal"); time.sleep(.2); k3=ev("Math.max(...game.cracks.map(c=>c.k))"); pg.screenshot(path=S+'9_dry4.png'); time.sleep(.1); pg.keyboard.up('d')
+    chk('moving away stops the loss, cracks heal smoothly',0<k3<1 and ev("ground.goal")==g1,(k3,g1)); time.sleep(.7)
+    chk('old cracks are gone',ev("game.cracks.every(c=>c.live&&c.k<.6)"))
+    ev("quiet();game.player.safe=99;game.player.reload=1e9;addEnemy('heavy',CX+500,CY).speed=0")
+    for k in 'adadadadad': pg.keyboard.down(k); time.sleep(.42); pg.keyboard.up(k)
     chk('moving keeps it',ev("ground.goal")==260,ev("ground.goal"))
+    # ---- pause ----
+    snap="JSON.stringify([game.time,game.clock,game.waveTime,game.player,game.enemies,ground.goal,ground.size])"
+    for key in ('p','Escape'):
+        ev("quiet('walker','pierce');game.player.safe=99;game.player.reload=1e9;addEnemy('heavy',CX+500,CY)")
+        pg.keyboard.down('d'); time.sleep(.1); pg.keyboard.press(key); a=ev(snap); time.sleep(.5)
+        chk(key+' pauses, everything stops',ev("game.state")=='pause' and ev(snap)==a)
+        if key=='p': pg.screenshot(path=S+'12_pause.png')
+        pg.keyboard.press('Space'); pg.keyboard.press('1'); chk('other keys do not resume',ev("game.state")=='pause')
+        pg.keyboard.press(key); pg.keyboard.down('d'); time.sleep(.3)   # this second down is a repeat: d was never let go
+        chk(key+' resumes, a held key moves nobody',ev("game.state")=='play' and ev("game.time")>0 and ev("held.size")==0)
+        pg.keyboard.up('d'); x=ev("game.player.x"); pg.keyboard.down('d'); time.sleep(.2); pg.keyboard.up('d'); chk('a new press moves again',ev("game.player.x")>x+15)
+    ev("dispatchEvent(new Event('blur'))"); a=ev("game.state"); ev("dispatchEvent(new Event('focus'))"); time.sleep(.3)
+    chk('losing focus pauses, coming back does not resume',a=='pause' and ev("game.state")=='pause'); pg.keyboard.press('p')
+    for st in ('ready','choose','over','won'):
+        ev(f"newGame('ready');game.state='{st}';game.offer=['twin','ring','burst']"); pg.keyboard.press('p'); chk('P does nothing in '+st,ev("game.state")==st)
+    # ---- wave bar: enemies left, not time ----
+    ev("newGame('play');game.player.safe=1e9;game.player.reload=1e9;game.queue.forEach(q=>q.at+=1e9)")
+    a=ev("waveLeft()"); time.sleep(.4); b1=ev("waveLeft()"); ev("addEnemy(game.queue.shift().type,CX+700,CY)"); c=ev("waveLeft()"); ev("hurt(game.enemies[0],99)"); time.sleep(.5); d=ev("waveLeft()")
+    chk('bar: full, time and spawning do not move it, a kill does',a==b1==c==1 and abs(d-24/25)<1e-9 and abs(ev("game.bar")-d)<.01,(a,b1,c,d))
+    # ---- numbers come from the game: change the setting, the screens follow ----
+    ev("window.said=[];if(!window.fill0){window.fill0=ctx.fillText.bind(ctx);ctx.fillText=(t,x,y)=>{const m=ctx.measureText(t),w=m.width,l=ctx.textAlign=='left'?x:ctx.textAlign=='right'?x-w:x-w/2;said.push({t,l,r:l+w,a:y-m.actualBoundingBoxAscent,b:y+m.actualBoundingBoxDescent});fill0(t,x,y)}};0")
+    # every text drawn in one frame, and the pairs that overlap or leave the screen
+    clash="(()=>{said.length=0;draw();const o=[];said.forEach((p,i)=>{if(p.l<0||p.r>W||p.a<0||p.b>H)o.push(p.t);said.slice(i+1).forEach(q=>{if(p.l<q.r&&q.l<p.r&&p.a<q.b&&q.a<p.b)o.push(p.t+' x '+q.t)})});return o})()"
+    say="(said.length=0,draw(),said.map(s=>s.t))"
+    ev("quiet('twin','pierce','walker','ring');pauseGame()"); t=ev(say)
+    chk('pause shows upgrades and numbers',all(x in t for x in('PAUSED','DAMAGE','2','2.4','4.8 near the edge','TARGETS','TWIN SHOT','PIERCE','EDGE WALKER','RING OF FIRE')) and ev("Object.keys(game.has).every(id=>said.some(s=>s.t==UPGRADES[id].line))"),t)
+    chk('pause: no overlapping text',not ev(clash),ev(clash))
+    ev("CFG.gun.damage=3;CFG.gun.delay=.2"); t=ev(say); ev("CFG.gun.damage=1;CFG.gun.delay=.42"); chk('pause numbers follow the settings','6' in t and '10 near the edge' in t)
+    ev("resumeGame()"); t=ev(say); chk('play: no numbers, no upgrade names',set(t)=={'WAVE 1 OF 5','P  PAUSE'},t)
+    chk('a mark for every upgrade',ev("Object.keys(UPGRADES).every(id=>MARKS[id])"))
+    ev("quiet()"); chk('before and after only where a number changes',ev("Object.keys(UPGRADES).map(changeLine)")==['TARGETS 1 > 2','DAMAGE 1 > 2','','','SHOTS PER SECOND 2.4 > 4.8',''])
+    for o in ("['twin','pierce','walker']","['trail','ring','burst']"):
+        ev(f"quiet();game.offer={o};game.state='choose';game.chooseTime=1"); chk('choice: no overlapping text, inside its card',not ev(clash) and ev("said.filter(s=>s.a>CARD.top&&s.b<CARD.top+CARD.h).every(s=>s.r-s.l<CARD.w-30)"),ev(clash))
+    # the shown rate is the real one: count shots in simulated time
+    ev("quiet('walker');game.player.safe=1e9;const e=addEnemy('heavy',CX+240,CY);e.speed=0;e.push=0;e.hp=1e9;window.n=0;const u=game.shots;for(let i=0,l=0;i<900;i++){const before=game.shots.length;game.player.reload<=1/90*gunStats(game.has,false).rate&&n++;update(1/90)}")
+    chk('real shots per second match',abs(ev("n")/10-2.38)<.12,ev("n")/10)
     # ---- the choice ----
     ev("quiet();game.queue=[]"); chk('wave end stops for a choice',until("game.state=='choose'"))
     ev("held.clear()"); chk('3 different upgrades',ev("new Set(game.offer).size")==3)
@@ -137,7 +182,8 @@ with sync_playwright() as p:
     for(const id in UPGRADES)out.stops.push(...many(6,()=>run(.15,id,true)));
     out.good=many(16,()=>run(.15));out.slow=many(16,()=>run(.45));return out}""")
     for k,v in r.items(): print(k,'wins',sum(x[0]=='won' for x in v),'of',len(v),'| lost in wave',sorted(x[1] for x in v if x[0]!='won'))
-    chk('standing still loses before wave 3',all(x[0]=='over' and x[1]<3 for x in r['idle']+r['stops']),max(x[2] for x in r['idle']+r['stops']))
+    chk('never moving always loses, in wave 1 or 2',all(x[0]=='over' and x[1]<3 for x in r['idle']),max(x[2] for x in r['idle']))
+    chk('playing wave 1 then never moving loses',sum(x[0]=='won' for x in r['stops'])<=1)   # 2 of 1200 won in a big sample
     wins=[x[2] for k in('good','slow') for x in r[k] if x[0]=='won']
     chk('a win takes about 3 minutes',wins and all(150<x<200 for x in wins),wins)
     chk('a good player can win',sum(x[0]=='won' for x in r['good'])>=8)
