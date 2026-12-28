@@ -1,20 +1,35 @@
 // Simulated players. Used by tools/sim.js (fast, node) and tools/test.py (real Chrome).
-// lag: how late they react. 99 never moves. start: upgrades owned from wave 1. first: the upgrade they take first.
-// stop: plays wave 1 well, then never moves. on: keeps going after the win. all: starts with every upgrade.
-// calm: stands still until something comes close or the spot is nearly dry, which is how DEEP ROOTS wants to be played.
-function simGame({ lag = 0.15, start = [], first, stop, on, all, calm, cap = 200000 } = {}) {
+// lag: how late they react. 99 never moves. start: upgrades owned from wave 1, a list or { upgrade: level }.
+// first: the upgrades they take first, one or a list. stop: plays wave 1 well, then never moves.
+// on: keeps going after the win. all: starts with every upgrade, at this level.
+// pick: how they choose a card. 'random', or 'builder' who goes for combos.
+// calm: stands still until something comes this close or the spot is nearly dry, which is how DEEP ROOTS wants to be played.
+// edge: stays this far from the middle, as a share of the ground, and circles there. For EDGE WALKER builds.
+// off: a combo that does nothing in this game, to see what it is worth.
+const CHOOSE = {
+  random: offer => Math.floor(Math.random() * offer.length),
+  builder: offer => {   // finishes combos first, then makes the upgrades in them stronger, then starts new ones
+    const inCombo = id => activeCombos().filter(c => COMBOS[c].of.includes(id)).length;
+    const score = c => completes(c.id).length * 5 + c.rarity * (1 + inCombo(c.id)) + (c.from ? 0.5 : 0) + Math.random();
+    return offer.reduce((best, c, i) => { const s = score(c); return s > best.s ? { s, i } : best; }, { s: -1, i: 0 }).i;
+  },
+};
+
+function simGame({ lag = 0.15, start = [], first = [], stop, on, all, calm, edge, off, pick = 'random', cap = 400000 } = {}) {
+  const kept = off && COMBOS[off].of;
+  if (off) COMBOS[off].of = ['off', 'off'];
   newGame('play');
   held.clear();
-  for (const id of start) game.has[id] = true;
-  if (all) for (const id in UPGRADES) game.has[id] = id !== all;   // all can name one to leave out
-  let flee = false, think = 0, i = 0, won = false, most = 0;
+  if (Array.isArray(start)) for (const id of start) game.has[id] = 1; else Object.assign(game.has, start);
+  if (all) for (const id in UPGRADES) game.has[id] = all;
+  const wants = [].concat(first);
+  let flee = false, think = 0, i = 0, won = false, most = 0, turn = 1;
   while (game.state !== 'over' && i++ < cap) {
     if (game.state === 'won') { won = true; if (!on) break; pickEnding(0); continue; }
     if (game.state === 'choose') {
-      const k = game.offer.indexOf(first);
-      pickUpgrade(k < 0 ? Math.floor(Math.random() * game.offer.length) : k);
-      // The first pick must be the one asked for, even when it was not offered.
-      if (first && game.wave === 1 && k < 0) game.has = first === 'none' ? {} : { [first]: true };
+      if (wants[0] === 'none') { game.offer = [{ id: 'none', from: 0, to: 0, rarity: 0 }]; pickUpgrade(0); delete game.has.none; wants.shift(); }
+      else if (wants.length) { const id = wants.shift(); game.offer[0] = { id, from: 0, to: 1, rarity: 1 }; pickUpgrade(0); }   // taken even when it was not offered
+      else pickUpgrade(CHOOSE[pick](game.offer));
       think = 0;
       continue;
     }
@@ -32,9 +47,14 @@ function simGame({ lag = 0.15, start = [], first, stop, on, all, calm, cap = 200
       }
       if (calm) {   // hold the spot, run once something is close, stop again when it is clear
         flee = near < (flee ? calm + 70 : calm);
-        if (!flee) { fx = p.still > 5 ? (p.x < CX ? 99 : -99) : 0; fy = 0; }
+        if (!flee) { fx = p.still > 5 ? (p.spotX < CX ? 99 : -99) : 0; fy = 0; }
       }
-      if (!calm || flee) { fx += (CX - p.x) * 0.35; fy += (CY - p.y) * 0.35; }
+      if (edge) {
+        const a = Math.atan2(p.y - CY, p.x - CX), r = rimAt(a) * edge - Math.hypot(p.x - CX, p.y - CY);
+        const side = fx * -Math.sin(a) + fy * Math.cos(a);
+        if (Math.abs(side) > 60) turn = Math.sign(side);
+        fx = fx * 0.5 + Math.cos(a) * r * 2 - Math.sin(a) * turn * 90; fy = fy * 0.5 + Math.sin(a) * r * 2 + Math.cos(a) * turn * 90;
+      } else if (!calm || flee) { fx += (CX - p.x) * 0.35; fy += (CY - p.y) * 0.35; }
       if (fx > 12) held.add('KeyD');
       if (fx < -12) held.add('KeyA');
       if (fy > 12) held.add('KeyS');
@@ -45,23 +65,38 @@ function simGame({ lag = 0.15, start = [], first, stop, on, all, calm, cap = 200
     most = Math.max(most, game.enemies.length);
   }
   held.clear();
-  return { state: game.state, won, wave: game.wave + 1, time: Math.round(game.time), most };
+  if (off) COMBOS[off].of = kept;
+  return { state: game.state, won, wave: game.wave + 1, time: Math.round(game.time), most, combos: activeCombos().length, has: game.has };
 }
 
-function simJob(job, n, log, on = false) {
+const STYLES = { good: {}, late: { lag: 0.45 }, calm: { calm: 180 }, edge: { edge: 0.75 } };
+
+function simJob(job, n, log) {
   const many = o => Array.from({ length: n }, () => simGame(o));
+  const middle = w => w.slice().sort((a, b) => a - b)[n >> 1];
   const say = (name, r) => {
     const w = r.map(x => x.wave).sort((a, b) => a - b), count = {};
     for (const x of w) count[x] = (count[x] || 0) + 1;
-    log(name.padEnd(16), 'cleared 5:', r.filter(x => x.won).length, 'of', n, '| wave reached: middle', w[n >> 1],
-      JSON.stringify(count), '| most enemies', Math.max(...r.map(x => x.most)), r.some(x => x.state === 'play') ? 'NEVER ENDED' : '');
+    log(name.padEnd(18), 'cleared 5:', r.filter(x => x.won).length, 'of', n, '| wave reached: middle', w[n >> 1],
+      JSON.stringify(count), '| combos', middle(r.map(x => x.combos)), '| most enemies', Math.max(...r.map(x => x.most)), r.some(x => x.state === 'play') ? 'NEVER ENDED' : '');
   };
-  if (job === 'idle') { say('idle', many({ lag: 99 })); say('idle, has roots', many({ lag: 99, start: ['roots'] })); say('idle, all 10', many({ lag: 99, all: true })); }
-  if (job === 'stop') for (const id in UPGRADES) say(id, many({ first: id, stop: true }));
-  if (job.startsWith('first')) for (const id of job.split(':')[1]?.split(',') || Object.keys(UPGRADES)) { say(id, many({ first: id, on })); say(id + ' late', many({ first: id, on, lag: 0.45 })); say(id + ' calm', many({ first: id, on, calm: 180 })); }
-  if (job.startsWith('calm')) for (const reach of [180]) { const id = job.split(':')[1]; say(id + ' calm ' + reach, many({ first: id, on, calm: reach })); }
-  if (job.startsWith('stop:')) { const id = job.split(':')[1]; say('stop ' + id, many({ first: id, stop: true })); }
-  if (job.startsWith('without')) for (const id of job.split(':')[1].split(',')) { say('all but ' + id, many({ on: true, all: id })); say('calm, all but ' + id, many({ on: true, all: id, calm: 180 })); }
-  if (job === 'endless') { say('good', many({ on: true })); say('late', many({ on: true, lag: 0.45 })); say('sharp', many({ on: true, lag: 0.03 })); say('calm', many({ on: true, calm: 180 })); }
-  if (job === 'all10') { say('good, all 10', many({ on: true, all: true })); say('sharp, all 10', many({ on: true, all: true, lag: 0.03 })); say('calm, all 10', many({ on: true, all: true, calm: 180 })); }
+  const [name, args] = job.split(':'), [arg, styles = 'good,calm'] = (args || '').split('/'), ids = all => arg ? arg.split(',') : Object.keys(all);
+  if (name === 'idle') {
+    say('idle', many({ lag: 99 }));
+    for (const all of [1, 2, 3]) say(`idle, all 12 at ${all}`, many({ lag: 99, all }));
+    for (const id of ids(COMBOS)) say('idle, ' + id, many({ lag: 99, start: Object.fromEntries(COMBOS[id].of.map(u => [u, 3])) }));
+  }
+  if (name === 'stop') for (const id of ids(UPGRADES)) say('stop, ' + id, many({ first: id, stop: true }));
+  if (name === 'first') for (const id of ids(UPGRADES)) for (const s in STYLES) say(id + ' ' + s, many({ first: id, on: true, ...STYLES[s] }));
+  if (name === 'endless' || name === 'builder') for (const s of ids(STYLES)) say((name === 'builder' ? 'builder ' : 'random ') + s, many({ on: true, pick: name === 'builder' ? 'builder' : 'random', ...STYLES[s] }));
+  if (name === 'all') for (const all of [1, 3]) for (const s in STYLES) say(`all 12 at ${all}, ${s}`, many({ on: true, all, ...STYLES[s] }));
+  // Each combo, waves reached on average: both upgrades first, then random cards. The same with the combo switched off shows what it is worth.
+  // owned is the same, but he has both from wave 1 and all four picks are random.
+  if (name === 'combos' || name === 'owned') for (const id of ids(COMBOS)) {
+    const mean = r => Math.round(r.reduce((a, x) => a + x.wave, 0) / n * 10) / 10, won = r => r.filter(x => x.won).length;
+    log(id.padEnd(11), styles.split(',').map(s => {
+      const o = { [name === 'owned' ? 'start' : 'first']: COMBOS[id].of, on: true, ...STYLES[s] }, a = many(o), b = many({ ...o, off: id });
+      return `${s}: won ${won(a)} wave ${mean(a)} (off: ${won(b)}, ${mean(b)})`;
+    }).join(' | '));
+  }
 }

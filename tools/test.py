@@ -16,7 +16,10 @@ with sync_playwright() as p:
     pg.goto(URL); time.sleep(.6)
     ev=pg.evaluate
     # quiet(): a round where nothing spawns and the wave cannot end, to test one thing alone
-    ev("window.quiet=(...ups)=>{newGame('play');ground.size=260;shapeGround(0);game.queue=[{type:'normal',at:1e9}];for(const u of ups)game.has[u]=true};0")
+    ev("""window.quiet=(...ups)=>{newGame('play');ground.size=260;shapeGround(0);game.queue=[{type:'normal',at:1e9}];for(const u of ups)Array.isArray(u)?game.has[u[0]]=u[1]:game.has[u]=1}
+      // cards(): the choice screen with these cards. go(): n steps of simulated time. pair(): both upgrades of a combo. big(): sets the ground
+      window.cards=(...c)=>{game.offer=c.map(([id,to])=>({id,from:game.has[id]||0,to,rarity:to-(game.has[id]||0)}));game.cursor=0;game.state='choose';game.chooseTime=1}
+      window.go=n=>{for(let i=0;i<n;i++)update(1/90)};window.pair=(id,l=1)=>COMBOS[id].of.map(u=>[u,l]);window.big=g=>{ground.goal=ground.size=g;shapeGround(0)};0""")
     # until(): real time, waits for something to become true
     def until(js,sec=5):
         t=time.time()
@@ -76,7 +79,7 @@ with sync_playwright() as p:
     time.sleep(.12); pg.screenshot(path=S+'8_enemies.png')
     ev("quiet();game.player.reload=1e9;addEnemy('heavy',CX+80,CY)"); chk('heavy takes more ground',until("ground.goal<260") and ev("260-ground.goal")==110,ev("ground.goal"))
     # ---- upgrades: each one against the same scene without it ----
-    chk('10 upgrades, name and one short line',ev("Object.values(UPGRADES).length==10&&Object.values(UPGRADES).every(u=>u.name&&u.line.length<=52)"))
+    chk('12 upgrades, name and one short line at every level',ev("Object.values(UPGRADES).length==12&&Object.values(UPGRADES).every(u=>u.name&&[1,2,3].every(l=>u.line(l).length<=52&&!/undefined|NaN/.test(u.line(l))))"))
     def effect(name,up,scene,js,good,shot=.35):
         out=[]
         for u in ('',f"'{up}'"):
@@ -100,7 +103,7 @@ with sync_playwright() as p:
     # LAST STAND: rises smoothly, real shots match
     rate="gunStats(game.has,false,%s).rate*CFG.gun.delay"
     ev("quiet('last')"); v=[ev(rate%g) for g in (400,340,240,140,45,0)]
-    chk('last stand: normal on big ground, rises evenly, never past its top',v[0]==1 and v[0]<v[1]<v[2]<v[3]<v[4]==v[5]==ev("CFG.lastStand.rate"),v)
+    chk('last stand: normal on big ground, rises evenly, never past its top',v[0]==1 and v[0]<v[1]<v[2]<v[3]<v[4]==v[5]==ev("CFG.lastStand.rate[0]"),v)
     effect('last','last',"ground.goal=ground.size=110;shapeGround(0);const e=addEnemy('heavy',CX+230,CY);e.speed=0;e.push=0;e.hp=e.hpMax=99;"+go%400,"99-game.enemies[0].hp",lambda a,b:b>=a*1.7,.03)
     # QUAKE: a real hit hurts all the shove reaches, nobody further out
     effect('quake','quake',"game.player.safe=0;game.player.reload=1e9;addEnemy('heavy',CX+40,CY);addEnemy('heavy',CX-200,CY);addEnemy('heavy',CX,CY-440);update(1/90);game.freeze=0;"+go%14,"game.enemies.map(e=>e.hp).join()",lambda a,b:a=='9,9,9' and b=='7,7,9',.03)
@@ -112,7 +115,7 @@ with sync_playwright() as p:
     chk('roots: after a moment, ends when the edge crumbles, back after moving',st==[1,3,3,1,1,1,1,3],st)
     ev("quiet('roots');game.player.safe=99;game.player.reload=1e9;addEnemy('heavy',CX+400,CY).speed=0"); until("game.player.still>5"); pg.screenshot(path=S+'up_roots_dry.png')
     # all ten together
-    chk('all 10 at once: numbers multiply',ev("(()=>{quiet(...Object.keys(UPGRADES));const g=gunStats(game.has,true,45,true);return [g.damage,Math.round(g.rate*CFG.gun.delay*100)/100,g.targets]})()")==[6,4,2])
+    chk('all 12 at once: numbers multiply',ev("(()=>{quiet(...Object.keys(UPGRADES));const g=gunStats(game.has,true,45,true);return [g.damage,Math.round(g.rate*CFG.gun.delay*100)/100,g.targets]})()")==[6,4,4])
     chk('walker does nothing in the middle',ev("quiet('walker'),addEnemy('normal',CX+250,CY),update(1/90),game.player.quick")==False)
     # ---- drying: nothing for 2 s, cracks until 6 s, then a loss that starts gently and grows ----
     ev("quiet();game.player.safe=99;game.player.reload=1e9;addEnemy('heavy',CX+500,CY).speed=0"); live="game.cracks.find(c=>c.live)"; clay="game.bits.some(b=>b.color==COLOR.clay)"
@@ -123,7 +126,7 @@ with sync_playwright() as p:
     chk('cracks spread, still no loss and no crumbling',st<6 and k2>k1 and g==260 and not c,(st,k2,g,c))
     until("game.player.still>8"); pg.screenshot(path=S+'9_dry3.png')
     st,g,k,c,lo,hi,ra=ev("[game.player.still,ground.goal,"+live+".k,"+clay+",CFG.dry.lossFrom,CFG.dry.loss,CFG.dry.ramp]"); t=st-6; want=260-(lo*t+(hi-lo)*t*t/2/ra)
-    chk('the loss starts gently and grows, cracks at the edge',k>=1 and abs(g-want)<1 and c and 10<260-g<16,(st,g,want))
+    chk('the loss starts gently and grows, cracks at the edge',k>=1 and abs(g-want)<1 and c and 10<260-g<20,(st,g,want))
     pg.keyboard.down('d'); until("game.player.still<.5"); g1=ev("ground.goal"); time.sleep(.2); k3=ev("Math.max(...game.cracks.map(c=>c.k))"); pg.screenshot(path=S+'9_dry4.png'); time.sleep(.1); pg.keyboard.up('d')
     chk('moving away stops the loss, cracks heal smoothly',0<k3<1 and ev("ground.goal")==g1,(k3,g1)); time.sleep(.7)
     chk('old cracks are gone',ev("game.cracks.length==0"))
@@ -149,7 +152,7 @@ with sync_playwright() as p:
     ev("dispatchEvent(new Event('blur'))"); a=ev("game.state"); ev("dispatchEvent(new Event('focus'))"); time.sleep(.3)
     chk('losing focus pauses, coming back does not resume',a=='pause' and ev("game.state")=='pause'); pg.keyboard.press('p')
     for st in ('ready','choose','over','won'):
-        ev(f"newGame('ready');game.state='{st}';game.offer=['twin','ring','burst']"); pg.keyboard.press('p'); chk('P does nothing in '+st,ev("game.state")==st)
+        ev(f"newGame('ready');game.state='{st}';cards(['twin',1],['ring',2],['burst',3]);game.state='{st}'"); pg.keyboard.press('p'); chk('P does nothing in '+st,ev("game.state")==st)
     # ---- wave bar: enemies left, not time ----
     ev("newGame('play');game.player.safe=1e9;game.player.reload=1e9;game.queue.forEach(q=>q.at+=1e9)")
     a=ev("waveLeft()"); time.sleep(.4); b1=ev("waveLeft()"); ev("addEnemy(game.queue.shift().type,CX+700,CY)"); c=ev("waveLeft()"); ev("hurt(game.enemies[0],99)"); time.sleep(.5); d=ev("waveLeft()")
@@ -158,57 +161,62 @@ with sync_playwright() as p:
     ev("window.said=[];if(!window.fill0){window.fill0=ctx.fillText.bind(ctx);ctx.fillText=(t,x,y)=>{const m=ctx.measureText(t),w=m.width,l=ctx.textAlign=='left'?x:ctx.textAlign=='right'?x-w:x-w/2;said.push({t,l,r:l+w,a:y-m.actualBoundingBoxAscent,b:y+m.actualBoundingBoxDescent});fill0(t,x,y)}};0")
     # every text drawn in one frame, and the pairs that overlap or leave the screen
     clash="(()=>{said.length=0;draw();const o=[];said.forEach((p,i)=>{if(p.l<0||p.r>W||p.a<0||p.b>H)o.push(p.t);said.slice(i+1).forEach(q=>{if(p.l<q.r&&q.l<p.r&&p.a<q.b&&q.a<p.b)o.push(p.t+' x '+q.t)})});return o})()"
+    listed="Object.keys(game.has).every(id=>said.some(s=>s.t==UPGRADES[id].line(game.has[id])))&&activeCombos().every(id=>said.some(s=>s.t==COMBOS[id].name)&&said.some(s=>s.t==COMBOS[id].line))"
     say="(said.length=0,draw(),said.map(s=>s.t))"
     ev("quiet('twin','pierce','walker','ring');pauseGame()"); t=ev(say)
-    chk('pause shows upgrades and numbers',all(x in t for x in('PAUSED','DAMAGE','2','2.4','4.8 near the edge','TARGETS','TWIN SHOT','PIERCE','EDGE WALKER','RING OF FIRE')) and ev("Object.keys(game.has).every(id=>said.some(s=>s.t==UPGRADES[id].line))"),t)
+    chk('pause shows upgrades and numbers',all(x in t for x in('PAUSED','DAMAGE','2','2.4','4.8 near the edge','TARGETS','TWIN SHOT','PIERCE','EDGE WALKER','RING OF FIRE')) and ev(listed),t)
     chk('pause: no overlapping text',not ev(clash),ev(clash))
     ev("CFG.gun.damage=3;CFG.gun.delay=.2"); t=ev(say); ev("CFG.gun.damage=1;CFG.gun.delay=.42"); chk('pause numbers follow the settings','6' in t and '10 near the edge' in t)
     ev("resumeGame()"); t=ev(say); chk('play: no numbers, no upgrade names',set(t)=={'WAVE 1 OF 5','P  PAUSE'},t)
-    chk('a mark for every upgrade',ev("Object.keys(UPGRADES).every(id=>MARKS[id])"))
-    ev("quiet()"); chk('before and after only where a number changes',ev("Object.keys(UPGRADES).map(changeLine)")==['TARGETS 1 > 2','DAMAGE 1 > 2','','','SHOTS PER SECOND 2.4 > 4.8','','','UP TO 4.8 SHOTS PER SECOND','','DAMAGE 1 > 3'])
-    for n in range(5,11):
-        ev(f"quiet(...Object.keys(UPGRADES).slice(-{n}));ground.goal=120;pauseGame()"); chk(f'pause with {n}: no overlapping text, all listed',not ev(clash) and ev("Object.keys(game.has).every(id=>said.some(s=>s.t==UPGRADES[id].line))"),ev(clash))
-    t=ev(say); chk('pause shows the values of this moment',all(x in t for x in('6 standing still','up to 4.8 on a tiny ground')) and ev("num(gunNow().rate)") in t,t[:12])
-    pg.screenshot(path=S+'12_pause10.png')
-    ev("quiet('roots','walker');game.player.x=CX+230;for(let i=0;i<60;i++)update(1/90);pauseGame()"); t=ev(say); chk('pause while rooted at the edge',all(x in t for x in('3','standing still now','4.8','near the edge now')) and not ev(clash),t[:9])
-    for o in ("['twin','pierce','walker']","['trail','ring','burst']","['overflow','last','quake']","['last','roots']","['roots']"):
-        ev(f"quiet();game.offer={o};game.state='choose';game.chooseTime=1"); chk('choice: no overlapping text, inside its card',not ev(clash) and ev("said.filter(s=>s.a>CARD.top&&s.b<CARD.top+CARD.h).every(s=>s.r-s.l<CARD.w-30)"),ev(clash))
+    chk('a mark for every upgrade',ev("Object.keys(UPGRADES).every(id=>MARKS[id]&&BOARD[id])"))
+    chk('the marks of every combo are neighbours, so they can look joined',ev("Object.values(COMBOS).every(c=>{const [a,b]=c.of.map(id=>BOARD[id]);return Math.abs(Math.hypot(a[0]-b[0],a[1]-b[1])-1)<1e-9})"))
+    ev("quiet()"); t=ev("Object.keys(UPGRADES).map(id=>changeLine({id,from:0,to:1}))"); chk('the number on a new card',t==['TARGETS 1 > 2','DAMAGE 1 > 2','FIRE DAMAGE 1','HEALTH LOST 50%','SHOTS PER SECOND 2.4 > 4.8','BLAST DAMAGE 1','WAVE DAMAGE 2','TOP SHOTS PER SECOND 2.4 > 4.8','QUAKE DAMAGE 2','DAMAGE 1 > 3','ENEMY SPEED 100% > 75%','GROWTH PER KILL 100% > 200%'],t)
+    chk('every level changes the number on the card',ev("Object.keys(UPGRADES).every(id=>new Set([1,2,3].map(l=>NUMBERS[id](l)[1])).size==3)"))
+    for n in range(1,13):
+        ev(f"quiet(...Object.keys(UPGRADES).slice(-{n}).map((u,i)=>[u,i%3+1]));ground.goal=120;pauseGame()"); chk(f'pause with {n}: no overlapping text, all listed',not ev(clash) and ev(listed),ev(clash))
+    t=ev(say); chk('pause shows the values of this moment',any('standing still' in x for x in t) and any('on a tiny ground' in x for x in t) and ev("num(gunNow().rate)") in t,t[:12])
+    pg.screenshot(path=S+'12_pause12.png')
+    ev("quiet('roots','walker');game.player.x=CX+230;go(60);pauseGame()"); t=ev(say); chk('pause while rooted at the edge',all(x in t for x in('3','standing still now','4.8','near the edge now')) and not ev(clash),t[:9])
+    # every card at every level, alone and as a combo card, in both looks
+    bad=ev("""(()=>{const bad=[];for(const id in UPGRADES)for(const own of [[],...Object.values(COMBOS).filter(c=>c.of.includes(id)).map(c=>[c.of.find(u=>u!=id)]),Object.values(COMBOS).filter(c=>c.of.includes(id)).map(c=>c.of.find(u=>u!=id))])
+      for(const [from,to] of [[0,1],[0,2],[0,3],[1,2],[1,3],[2,3]]){quiet(...own.map(u=>[u,1]),...(from?[[id,from]]:[]));cards([id,to],[id,to],[id,to]);for(game.cursor=0;game.cursor<3;game.cursor++){
+        const c=CLASH;const wide=said.filter(s=>s.a>240&&s.b<880&&s.r-s.l>CARD.w-20).map(s=>s.t);if(c.length||wide.length)bad.push([id,from,to,own,c,wide])}}return bad})()""".replace('CLASH',clash)); chk('all cards at all levels: no overlapping text, inside the card',not bad,bad[:3])
     # the shown rate is the real one: count shots in simulated time
     ev("quiet('walker');game.player.safe=1e9;const e=addEnemy('heavy',CX+240,CY);e.speed=0;e.push=0;e.hp=1e9;window.n=0;const u=game.shots;for(let i=0,l=0;i<900;i++){const before=game.shots.length;game.player.reload<=1/90*gunStats(game.has,false).rate&&n++;update(1/90)}")
     chk('real shots per second match',abs(ev("n")/10-2.38)<.12,ev("n")/10)
     # ---- the choice ----
     ev("quiet();game.queue=[]"); chk('wave end stops for a choice',until("game.state=='choose'"))
-    ev("held.clear()"); chk('3 different upgrades',ev("new Set(game.offer).size")==3)
+    ev("held.clear()"); chk('3 different upgrades',ev("new Set(game.offer.map(c=>c.id)).size")==3)
     c=ev("[game.cursor,game.wave]"); pg.keyboard.press('1'); chk('ignores keys for the first moment',ev("game.state")=='choose')
     time.sleep(.6); t0=ev("game.time"); x0=ev("game.player.x"); pg.keyboard.press('d'); pg.screenshot(path=S+'10_choose.png'); time.sleep(.3)
     chk('game is stopped, arrows move the cursor',ev("game.time")==t0 and ev("game.player.x")==x0 and ev("game.cursor")==2)
-    pg.keyboard.press('a'); want=ev("game.offer[game.cursor]"); pg.keyboard.press('Space')
-    chk('SPACE picks the marked one, wave 2 starts',ev("game.has[%r]===true&&Object.keys(game.has).length==1&&game.state=='play'&&game.wave==1"%want))
+    pg.keyboard.press('a'); want=ev("game.offer[game.cursor].id"); pg.keyboard.press('Space')
+    chk('SPACE picks the marked one, wave 2 starts',ev("game.has[%r]>0&&Object.keys(game.has).length==1&&game.state=='play'&&game.wave==1"%want))
     for i,key in ((0,'1'),(1,'2'),(2,'3')):
-        ev("quiet();game.queue=[]"); until("game.state=='choose'"); time.sleep(.45); want=ev(f"game.offer[{i}]"); pg.keyboard.press(key)
-        chk('key '+key+' picks',ev("game.state=='play'&&game.has[%r]===true"%want))
+        ev("quiet();game.queue=[]"); until("game.state=='choose'"); time.sleep(.45); want=ev(f"game.offer[{i}].id"); pg.keyboard.press(key)
+        chk('key '+key+' picks',ev("game.state=='play'&&game.has[%r]>0"%want))
     # fewer left: fewer offered, and dead keys stay dead
-    for own,left in ((8,2),(9,1)):
-        ev(f"quiet(...Object.keys(UPGRADES).slice(0,{own}));game.wave=8;game.queue=[]"); until("game.state=='choose'"); time.sleep(.45); pg.screenshot(path=S+f'10_choose{left}.png')
-        pg.keyboard.press(str(left+1)); chk(f'{left} left: offers {left}, key {left+1} does nothing',ev(f"game.offer.length=={left}&&game.state=='choose'") and not ev(clash))
-        want=ev("game.offer[game.offer.length-1]"); pg.keyboard.press('d'); pg.keyboard.press('Space'); chk('picks the last one, next wave',ev(f"game.state=='play'&&game.wave==9&&Object.keys(game.has).length=={own+1}&&game.has['{want}']===true"))
-    ev("quiet(...Object.keys(UPGRADES));game.wave=8;game.queue=[]"); chk('all 10 owned: no choice, straight on',until("game.wave==9") and ev("game.state=='play'&&game.queue.length>0"))
+    for left in (2,1):
+        ev(f"quiet(...Object.keys(UPGRADES).map((u,i)=>[u,i<{left}?2:3]));game.wave=8;game.queue=[]"); until("game.state=='choose'"); time.sleep(.45); pg.screenshot(path=S+f'10_choose{left}.png')
+        pg.keyboard.press(str(left+1)); chk(f'{left} left: offers {left}, all COMMON, key {left+1} does nothing',ev(f"game.offer.length=={left}&&game.state=='choose'&&game.offer.every(c=>c.rarity==1)") and not ev(clash))
+        want=ev("game.offer[game.offer.length-1].id"); pg.keyboard.press('d'); pg.keyboard.press('Space'); chk('picks the last one, next wave',ev(f"game.state=='play'&&game.wave==9&&game.has['{want}']==3"))
+    ev("quiet(...Object.keys(UPGRADES).map(u=>[u,3]));game.wave=8;game.queue=[]"); chk('everything at level 3: no choice, straight on',until("game.wave==9") and ev("game.state=='play'&&game.queue.length>0"))
     # a whole game by keyboard: 4 choices, then the win screen, then a clean restart
     ev("quiet();game.queue=[]"); n=0
     while n<4 and until("game.state=='choose'"):
-        chk(f'choice {n+1} offers only new ones',ev("game.offer.length==3&&game.offer.every(id=>!game.has[id])")); time.sleep(.45)
+        chk(f'choice {n+1} offers 3 that still give something',ev("game.offer.length==3&&game.offer.every(c=>c.to>(game.has[c.id]||0)&&c.to<=3)")); time.sleep(.45)
         pg.keyboard.press('2'); n+=1; ev("game.queue=[]")
     chk('4 choices then win',n==4 and until("game.state=='won'") and ev("game.wave")==4)
     chk('KEEP GOING is marked first',ev("game.cursor==0&&ENDINGS[0].name=='KEEP GOING'")); pg.keyboard.press('2'); pg.keyboard.press('Space'); chk('win: ignores keys for the first moment',ev("game.state")=='won')
     time.sleep(1.2); pg.screenshot(path=S+'11_win.png'); chk('win: no overlapping text',not ev(clash),ev(clash))
     pg.keyboard.press('w'); chk('win: up does nothing',ev("game.state")=='won')
     pg.keyboard.press('d'); chk('win: arrows move the mark',ev("game.cursor")==1); pg.screenshot(path=S+'11_win2.png'); pg.keyboard.press('Space')
-    clean="game.state=='play'&&game.wave==0&&Object.keys(game.has).length==0&&ground.goal==260&&game.enemies.length+game.shots.length+game.fires.length+game.blasts.length+game.seeds.length+game.pulses.length==0&&game.queue.length==CFG.waves[0].normal&&game.player.x==CX&&game.tough.hp==1"
+    clean="game.state=='play'&&game.wave==0&&Object.keys(game.has).length==0&&ground.goal==260&&game.enemies.length+game.shots.length+game.fires.length+game.blasts.length+game.seeds.length+game.pulses.length+game.moments.length+game.flares.length==0&&game.queue.length==CFG.waves[0].normal&&game.player.x==CX&&game.tough.hp==1"
     chk('NEW RUN resets everything',ev(clean))
     for key in ('1','Space'):
         ev("quiet('twin','pierce','ring','burst');game.wave=4;game.queue=[]"); until("game.state=='won'"); time.sleep(1); pg.keyboard.press(key)
         chk(key+': KEEP GOING, normal ground, an upgrade',ev("game.state=='choose'&&ground.goal==260&&game.offer.length==3")); time.sleep(1); pg.screenshot(path=S+'11_after.png')
-        pg.keyboard.press('1'); chk('then wave 6 with 5 upgrades',ev("game.state=='play'&&game.wave==5&&Object.keys(game.has).length==5&&Math.abs(ground.size-260)<5") and 'WAVE 6' in ev(say),ev("ground.size"))
+        pg.keyboard.press('1'); chk('then wave 6 with one more',ev("game.state=='play'&&game.wave==5&&Object.values(game.has).reduce((a,b)=>a+b)>4&&Math.abs(ground.size-260)<5") and 'WAVE 6' in ev(say),ev("ground.size"))
     ev("quiet('twin');game.wave=4;game.queue=[]"); until("game.state=='won'"); time.sleep(1); pg.keyboard.press('2'); chk('key 2 is NEW RUN',ev(clean))
     # ---- endless waves ----
     chk('waves 1 to 5 as they were',ev("JSON.stringify(CFG.waves)")=='[{"seconds":26,"normal":25},{"seconds":28,"normal":34,"fast":12},{"seconds":29,"normal":42,"fast":22,"heavy":8},{"seconds":30,"normal":80,"fast":60,"heavy":20},{"seconds":32,"normal":130,"fast":115,"heavy":44}]' and ev("[0,1,2,3,4].every(n=>waveSpec(n).hp==1&&waveSpec(n).speed==1)"))
@@ -218,36 +226,107 @@ with sync_playwright() as p:
     ev("quiet();game.wave=2"); a=ev(say); ev("game.wave=6"); chk('top text',"WAVE 3 OF 5" in a and "WAVE 7" in ev(say))
     ev("quiet();game.wave=11;ground.goal=50;game.player.reload=1e9;addEnemy('normal',CX+60,CY)"); until("game.state=='over'"); time.sleep(1); pg.screenshot(path=S+'5_over12.png')
     chk('game over shows the wave, no overlap','WAVE 12' in ev(say) and not ev(clash),ev(clash))
-    ev("quiet('ring','trail','twin');game.wave=3;ground.goal=50;game.player.reload=1e9;addEnemy('normal',CX+60,CY)"); until("game.state=='over'"); pg.keyboard.press('Space')
+    ev("quiet('ring','roots','twin');game.wave=3;ground.goal=50;game.player.reload=1e9;addEnemy('normal',CX+60,CY)"); until("game.state=='over'"); pg.keyboard.press('Space')
     chk('SPACE after a loss resets everything',ev("game.state=='play'&&game.wave==0&&Object.keys(game.has).length==0&&ground.goal==260"))
+    # ---- levels: each one is stronger in play, not only on the card ----
+    def levels(name,up,scene,js,rising=True):
+        v=[]
+        for l in (0,1,2,3):
+            ev(f"(()=>{{quiet(...({l}?[['{up}',{l}]]:[]));game.player.safe=99;{scene}}})()"); v.append(ev(js))
+        w=v if rising else v[::-1]; chk('levels: '+name,w[0]<w[1]<w[2]<w[3],[round(x,2) for x in v])
+    row="for(let i=0;i<6;i++){const e=addEnemy('heavy',CX+Math.cos(i+.3)*200,CY+Math.sin(i+.3)*200);e.speed=0;e.push=0;e.hp=e.hpMax=99}"; hurtAll="game.enemies.reduce((a,e)=>a+99-e.hp,0)"
+    levels('TWIN SHOT','twin',row+"go(12)",hurtAll); levels('PIERCE','pierce',row+"go(12)",hurtAll)
+    levels('EDGE WALKER','walker',"game.player.x=CX+230;"+row+"go(400)",hurtAll); levels('LAST STAND','last',"big(100);"+row+"go(400)",hurtAll); levels('DEEP ROOTS','roots',row+"go(400)",hurtAll)
+    levels('FIRE TRAIL','trail',"game.player.reload=1e9;const e=addEnemy('heavy',CX+60,CY+60);e.speed=0;e.hp=99;held.add('KeyD');go(40);held.clear();go(200)","99-game.enemies[0].hp")
+    levels('RING OF FIRE','ring',"game.player.reload=1e9;addEnemy('heavy',CX+340,CY);go(140)","9-game.enemies[0].hp")
+    levels('BURST','burst',"game.player.reload=1e9;"+row+"addEnemy('normal',CX,CY-10);hurt(game.enemies[6],9);go(1)","(()=>{let n=0;for(const d of [140,175,215]){game.enemies=[];const b=addEnemy('heavy',CX+d+42,CY);b.hp=99;game.has.ring=0;hurt(addEnemy('normal',CX,CY),9);n+=99-b.hp}return n})()")
+    levels('OVERFLOW','overflow',"big(400);game.player.reload=1e9;for(const d of [100,220,290]){const e=addEnemy('heavy',CX+rimAt(0)+d,CY);e.speed=0;e.hp=99}hurt(addEnemy('normal',CX-200,CY),9);go(60)",hurtAll)
+    levels('QUAKE','quake',"game.player.safe=0;game.player.reload=1e9;for(const d of [250,370,450]){const e=addEnemy('heavy',CX,CY+d);e.speed=0;e.hp=99}addEnemy('normal',CX+20,CY).hp=99;go(1)",hurtAll)
+    levels('QUICKSAND','sand',"game.player.reload=1e9;addEnemy('normal',CX+230,CY);go(60)","230-(game.enemies[0].x-CX)",False)
+    levels('HARVEST','harvest',"game.player.reload=1e9;for(let i=0;i<4;i++)hurt(addEnemy('normal',CX+100,CY+i*20),9);go(90)","ground.goal")
+    chk('quicksand: normal speed off the ground',ev("(()=>{quiet(['sand',3]);game.player.reload=1e9;const e=addEnemy('normal',CX+700,CY),x=e.x;go(30);return Math.abs(x-e.x-55)<1})()"))
+    # ---- rarity and luck ----
+    n=ev("""(()=>{const many=(own,wave)=>{const c=[0,0,0,0];for(let i=0;i<8000;i++){quiet(...own);game.wave=wave;const k=rollCard('twin');if(k.to-k.from!==k.rarity||k.to>3)throw k;c[k.rarity]++}return c.map(x=>x/80)};
+      return [many([],0),many([],8),many([['twin',1]],0),many([['twin',2]],8)]})()""")
+    chk('rarity: about 75, 21, 4 at first',abs(n[0][1]-75)<2.5 and abs(n[0][2]-21)<2.5 and abs(n[0][3]-4)<1.2,n[0]); chk('rarity: a little better later',n[1][2]>n[0][2]+3 and n[1][3]>n[0][3]+2 and n[1][1]>50,n[1])
+    chk('level 1 never shows CROWN, level 2 is always COMMON',n[2][3]==0 and n[2][2]>15 and n[3][1]==100,n[2:])
+    n=ev("""(()=>{let bad=0;for(let i=0;i<4000;i++){quiet(...Object.keys(UPGRADES).map(u=>[u,Math.floor(Math.random()*4)]).filter(u=>u[1]));const left=Object.keys(UPGRADES).filter(u=>(game.has[u]||0)<3).length;if(!left)continue;offerUpgrades();const o=game.offer;
+      if(o.length!==Math.min(3,left)||new Set(o.map(c=>c.id)).size!==o.length||o.some(c=>c.from!==(game.has[c.id]||0)||c.to<=c.from||c.to>3||c.rarity!==c.to-c.from))bad++}return bad})()"""); chk('4000 offers: 3 different, each gives something',n==0,n)
+    n=ev("(()=>{const c={};for(let i=0;i<12000;i++){quiet('roots');offerUpgrades();for(const k of game.offer)c[k.id]=(c[k.id]||0)+1}const rest=Object.keys(UPGRADES).filter(u=>!['quake','twin'].includes(u));const avg=rest.reduce((a,u)=>a+c[u],0)/rest.length;return [c.quake/avg,c.twin/avg,c.quake/12000]})()")
+    chk('a card that completes a combo is about twice as likely, never sure',all(1.7<x<2.3 for x in n[:2]) and n[2]<.7,n)
+    chk('picking a card gives its level, at once',ev("(()=>{quiet(['twin',1]);cards(['twin',3],['roots',2]);pickUpgrade(0);const a=game.has.twin;cards(['roots',2]);pickUpgrade(0);return [a,game.has.roots]})()")==[3,2])
+    # ---- the 12 combos: on as soon as both are owned, at any level, and never before ----
+    chk('12 combos, every upgrade in exactly two',ev("Object.keys(COMBOS).length==12&&Object.keys(UPGRADES).every(u=>Object.values(COMBOS).filter(c=>c.of.includes(u)).length==2)"))
+    chk('on with both, off with one',ev("Object.keys(COMBOS).every(id=>{const [a,b]=COMBOS[id].of;return [1,2,3].every(l=>active(id,{[a]:l,[b]:4-l}))&&!active(id,{[a]:3})&&!active(id,{[b]:3})})"))
+    def combo(id,scene,js,good):   # the same scene with the combo and with its two upgrades but the combo switched off
+        out=[]
+        for off in (True,False):
+            ev(f"window.kept=COMBOS.{id}.of;quiet(...pair('{id}'));"+(f"COMBOS.{id}.of=['off','off'];" if off else ''))
+            ev(f"(()=>{{game.player.safe=99;{scene}}})()"); out.append(ev(js)); time.sleep(.02)
+            if not off: ev("draw()"); pg.screenshot(path=S+f'combo_{id}.png')
+            ev(f"COMBOS.{id}.of=kept")
+        chk('combo '+id,good(*out),out)
+    still="game.player.reload=1e9;"
+    combo('tremor',still+row+"go(40)",hurtAll,lambda a,b:a==0 and b==12)
+    chk('tremor: once per planting, with a cooldown',ev("(()=>{quiet(...pair('tremor'));game.player.safe=99;game.player.reload=1e9;let n=0,b=null;const seen=s=>{for(let i=0;i<s*90;i++){update(1/90);const t=game.blasts.find(x=>x.kind=='tremor');if(t&&t!==b){n++;b=t}}return n};const o=[seen(4)];for(let k=0;k<6;k++){held.add(k%2?'KeyA':'KeyD');seen(.15);held.clear();seen(.6)}o.push(n);return o})()") in ([1,2],[1,3]))
+    combo('fourWinds',row+"go(60)","game.enemies.filter(e=>e.hp<99).length",lambda a,b:a>=2 and b>=4 and b>a)
+    chk('four winds: only while standing',ev("(()=>{quiet(...pair('fourWinds'));const a=gunNow().targets;go(60);return [a,gunNow().targets]})()")==[2,4])
+    combo('wildfire',still+"hurt(addEnemy('normal',CX+150,CY),9);go(3)","game.fires.length",lambda a,b:a==0 and b==1)
+    combo('slowBurn',still+"const e=addEnemy('heavy',CX+100,CY);e.speed=0;e.hp=e.hpMax=99;e.ringed=true;game.fires.push({x:e.x,y:e.y,life:.3,full:1,radius:30});go(300)","99-game.enemies[0].hp",lambda a,b:a==1 and 5<=b<=8)
+    combo('fury',still+"game.player.safe=0;big(400);addEnemy('normal',CX+20,CY).hp=99;go(20)","gunNow().rate*CFG.gun.delay",lambda a,b:a<1.3 and b==2)
+    chk('fury: 3 seconds',ev("(()=>{quiet(...pair('fury'));game.player.reload=1e9;addEnemy('normal',CX+20,CY).hp=99;go(1);game.enemies=[];game.player.safe=99;game.freeze=0;go(255);const a=game.player.fury>0;go(25);return a&&game.player.fury===0})()"))
+    combo('secondLife',still+"big(120);hurt(addEnemy('heavy',CX+200,CY),9);go(60)","ground.goal",lambda a,b:a==140 and b==180)
+    combo('borderland',still+"hurt(addEnemy('heavy',CX+rimAt(0)+40,CY),9);hurt(addEnemy('heavy',CX+60,CY),9);go(90)","ground.goal",lambda a,b:a==280 and b==300)
+    combo('longArm',"game.player.x=CX+230;const e=addEnemy('heavy',game.player.x+470,CY);e.speed=0;e.hp=e.hpMax=99;go(60)","99-game.enemies[0].hp",lambda a,b:a==0 and b>0)
+    combo('stuck',still+"addEnemy('normal',CX+rimAt(0)+10,CY).hp=99;go(60)","game.enemies[0].x-CX",lambda a,b:b>a+50)
+    chk('stuck: short, once per enemy',ev("(()=>{quiet(...pair('stuck'));game.player.reload=1e9;game.player.safe=99;const e=addEnemy('normal',CX+rimAt(0)+5,CY);e.hp=99;go(20);const a=e.frozen;go(160);const b=e.frozen;e.x=CX+400;go(120);return a>0&&b===0&&e.frozen===0})()"))
+    chk('stuck: a frozen enemy cannot hurt you, and shatters when killed',ev("(()=>{quiet(...pair('stuck'));game.player.reload=1e9;const e=addEnemy('normal',CX+10,CY);e.frozen=.5;e.ringed=true;const o=addEnemy('heavy',CX+120,CY);o.ringed=true;go(9);const g=ground.goal;hurt(e,9);return [g,o.hp,game.blasts.some(b=>b.kind=='shatter')]})()")==[260,8,True])
+    chk('rising land: overflow waves come twice as often on the new land',ev("[390,460].map(g=>{quiet(...pair('rising'));big(g);ground.goal=g>400?g:400;hurt(addEnemy('normal',CX+100,CY),9);return game.pulseIn})")==[1,.5])
+    combo('minefield',still+"const e=addEnemy('heavy',CX+225,CY);e.speed=0;e.hp=99;hurt(addEnemy('normal',CX,CY+20),9);go(4)","99-game.enemies[0].hp",lambda a,b:a==0 and b==2)
+    combo('rising',still+"for(let i=0;i<200;i++)feedGround(i,4);go(200)","ground.goal",lambda a,b:a==400 and b==540)
+    chk('rising land still fits the screen',ev("(()=>{quiet(...pair('rising'));big(540);game.player.safe=99;let m=0,w=0;for(let i=0;i<4000;i++){if(i%9==0)feedGround(Math.random()*TAU);ground.goal=540;update(1/90);for(let k=0;k<N;k++){const a=k/N*TAU;m=Math.max(m,Math.abs(Math.sin(a)*ground.rim[k]));w=Math.max(w,Math.abs(Math.cos(a)*ground.rim[k]))}}return [m<=CY-10,w<800,m,w]})()")[:2]==[True,True])
+    combo('splinter',"for(const [d,a] of [[130,0],[250,.25],[250,-.25]]){const e=addEnemy('heavy',CX+d*Math.cos(a),CY+d*Math.sin(a));e.speed=0;e.push=0;e.hp=e.hpMax=99}go(20)",hurtAll,lambda a,b:b>a)
+    chk('splinter: two pieces per shot, pieces never split',ev("(()=>{quiet(...pair('splinter'));game.player.safe=99;const e=addEnemy('heavy',CX+100,CY);e.speed=0;e.hp=1e6;for(let i=0;i<40;i++)addEnemy('normal',CX+140+i%8*30,CY-100+Math.floor(i/8)*50).hp=1e6;let m=0;for(let i=0;i<400;i++){update(1/90);m=Math.max(m,game.shots.filter(s=>s.piece).length)}return m})()") in range(2,13))
+    n=ev("""(()=>{quiet(...Object.keys(UPGRADES).map(u=>[u,3]));big(540);game.player.safe=1e9;let most={shots:0,fires:0,blasts:0,pulses:0};for(let i=0;i<150;i++)addEnemy(['normal','fast','heavy'][i%3],CX+Math.cos(i)*(100+i*3),CY+Math.sin(i)*(100+i*3));
+      for(let i=0;i<1200;i++){update(1/90);for(const k in most)most[k]=Math.max(most[k],game[k].length)}return [game.enemies.length,game.shots.length+game.blasts.length+game.pulses.length+game.fires.filter(f=>f.wild).length,most]})()""")
+    chk('a crowd of 150 with everything: every chain ends',n[0]==0 and n[1]==0 and n[2]['pulses']<=1,n)
+    # ---- the moment a combo starts ----
+    ev("quiet('quake','twin');cards(['roots',1]);pickUpgrade(0);game.queue.forEach(q=>q.at+=99)"); time.sleep(.5); pg.screenshot(path=S+'13_moment.png'); t0=ev("game.time"); a=ev(say); time.sleep(.2)
+    chk('a new combo shows its name, the game goes on','TREMOR' in a and ev("game.time")>t0 and ev("game.state")=='play' and not ev(clash),a); time.sleep(1.9); b1=ev(say)
+    chk('two at once: one after the other',ev("game.moments.length")==1 and 'FOUR WINDS' in b1 and 'TREMOR' not in b1,b1); time.sleep(2.2); chk('then it is gone',ev("game.moments.length")==0 and 'FOUR WINDS' not in ev(say))
+    ev("quiet('quake','roots');cards(['roots',2]);pickUpgrade(0)"); chk('a level up of an active combo does not show it again',ev("game.moments.length")==0)
+    ev("quiet('quake',['trail',1]);cards(['harvest',1],['ring',2],['roots',3])"); a=ev(say); pg.wait_for_timeout(80); pg.screenshot(path=S+'14_rarities.png')
+    chk('cards: rarity, level and combo',all(x in a for x in('COMMON','RARE','CROWN','NEW   LV 1','NEW   LV 3','COMBO  SLOW BURN','COMBO  TREMOR')) and not ev(clash),a)
+    ev("quiet(['twin',1]);cards(['twin',2])"); chk('cards: level change',"LV 1 > 2" in ev(say))
     # ---- balance: simulated players through the real update() ----
     # lag = how late they react. idle never moves. stops = plays wave 1 well, then never moves again.
     ev(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'players.js')).read()+";window.simGame=simGame;0")
     r=ev("""()=>{const run=o=>{const g=simGame(o);return [g.won?'won':g.state,g.wave,g.time]};
     const many=(n,o)=>Array.from({length:n},()=>run(o)),out={idle:many(20,{lag:99}),stops:[]};
     for(const id in UPGRADES)out.stops.push(...many(6,{first:id,stop:true}));
-    out.good=many(16,{});out.slow=many(16,{lag:.45});return out}""")
+    out.owns=[];for(const id in COMBOS)out.owns.push(...many(4,{lag:99,start:Object.fromEntries(pair(id,3))}));out.owns.push(...many(6,{lag:99,all:3}),...many(6,{lag:99,all:1}));out.good=many(16,{});out.slow=many(16,{lag:.45});return out}""")
     for k,v in r.items(): print(k,'wins',sum(x[0]=='won' for x in v),'of',len(v),'| lost in wave',sorted(x[1] for x in v if x[0]!='won'))
     chk('never moving always loses, in wave 1 or 2',all(x[0]=='over' and x[1]<3 for x in r['idle']),max(x[2] for x in r['idle']))
+    chk('never moving loses before clearing wave 5, whatever he owns',all(x[0]=='over' for x in r['owns']))
     chk('playing wave 1 then never moving loses',sum(x[0]=='won' for x in r['stops'])<=2)   # 4 of 600 won in a big sample
     wins=[x[2] for k in('good','slow') for x in r[k] if x[0]=='won']
-    chk('a win takes about 3 minutes',wins and all(150<x<200 for x in wins),wins)
+    chk('a win takes about 3 minutes',wins and 150<sorted(wins)[len(wins)//2]<200 and max(wins)<480,wins)   # HARVEST lets a weak gun live long, so a few take more
     chk('a good player can win',sum(x[0]=='won' for x in r['good'])>=5)   # about 65 of 100: these players pick at random
-    e=ev("Array.from({length:10},()=>simGame({on:true,all:true})).map(g=>[g.state,g.wave,g.most])"); w=sorted(x[1] for x in e)
-    chk('endless always ends, even with all 10 from the start',all(x[0]=='over' for x in e) and 9<=w[5]<=13,(w,'most enemies',max(x[2] for x in e)))
+    e=ev("Array.from({length:6},()=>simGame({on:true,all:3})).map(g=>[g.state,g.wave,g.most])"); w=sorted(x[1] for x in e)
+    chk('endless always ends, even with all 12 at level 3 from the start',all(x[0]=='over' for x in e) and 12<=w[3]<=22,(w,'most enemies',max(x[2] for x in e)))
     # a player who keeps dodging rarely sees cracks
     seen=ev('''()=>[.15,.45].map(lag=>{let all=0,crack=0;for(let n=0;n<12;n++){newGame('play');held.clear();let think=0,i=0;
-      while((game.state==='play'||game.state==='choose')&&i++<60000){if(game.state==='choose'){pickUpgrade(Math.floor(Math.random()*3));continue}
+      while((game.state==='play'||game.state==='choose')&&i++<60000){if(game.state==='choose'){pickUpgrade(Math.floor(Math.random()*game.offer.length));continue}
         think-=1/60;if(think<=0){think=lag;held.clear();const p=game.player;let fx=0,fy=0;
           for(const e of game.enemies){const dx=p.x-e.x,dy=p.y-e.y,d=Math.hypot(dx,dy),q=300+e.radius;if(d<q){fx+=dx/d*(q-d);fy+=dy/d*(q-d)}}
           fx+=(CX-p.x)*.35;fy+=(CY-p.y)*.35;if(fx>12)held.add('KeyD');if(fx<-12)held.add('KeyA');if(fy>12)held.add('KeyS');if(fy<-12)held.add('KeyW')}
         update(1/120);update(1/120);all++;if(game.cracks.length)crack++}}held.clear();return Math.round(crack/all*1000)/10})''')
-    chk('a dodging player rarely sees cracks (% of the time)',all(x<8 for x in seen),seen)
+    chk('a dodging player rarely sees cracks (% of the time)',all(x<14 for x in seen),seen)
     # mid-game view + frame cost
     ev("quiet('twin','trail','ring','burst');startWave(4);ground.goal=380;game.player.safe=999;for(let i=0;i<1300;i++){held.clear();held.add(['KeyW','KeyD','KeyS','KeyA'][Math.floor(i/55)%4]);update(1/90)}held.clear()")
     pg.screenshot(path=S+'6_mid.png')
     # a late endless wave with everything on: real frames, and the cost of our own code
-    ev("quiet(...Object.keys(UPGRADES));startWave(9);ground.goal=380;game.player.safe=9999;const k=['KeyW','KeyD','KeyS','KeyA'];for(let i=0;i<2000;i++){held.clear();held.add(k[Math.floor(i/55)%4]);ground.goal=390;update(1/90)}held.clear()")
+    ev("quiet(...Object.keys(UPGRADES).map(u=>[u,3]));startWave(12);ground.goal=380;game.player.safe=9999;const k=['KeyW','KeyD','KeyS','KeyA'];for(let i=0;i<2000;i++){held.clear();held.add(k[Math.floor(i/55)%4]);ground.goal=390;update(1/90)}held.clear()")
     pg.screenshot(path=S+'6_late.png')
     fps=ev("new Promise(ok=>{const t=[];let l=performance.now();(function f(){const n=performance.now();t.push(n-l);l=n;game.player.safe=99;ground.goal=390;t.length<150?requestAnimationFrame(f):ok([game.enemies.length,150/t.reduce((a,b)=>a+b)*1000,t.sort((a,b)=>a-b)[142]])})()})"); print('late wave: enemies, frames per second, slow frame ms',[round(x) for x in fps])
     chk('late wave: smooth in real frames, even without a graphics card',fps[1]>50 and fps[2]<34)

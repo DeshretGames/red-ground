@@ -1,5 +1,6 @@
 // Balance check without a browser: simulated players through the game's real update().
-// Run: node tools/sim.js <job> [games]   jobs: first, idle, stop, endless, all10
+// Run: node tools/sim.js <job> [games]   jobs: endless (random cards), builder, combos, first, idle, stop, all.
+// Only some: combos:tremor,fury  first:roots  builder:calm  combos:fury/good,late
 'use strict';
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
