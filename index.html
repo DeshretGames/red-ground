@@ -1087,14 +1087,14 @@ function crackTo(a, b, k) {
 }
 
 // Adds one flame to the path. Many flames are one fill, which keeps big fires cheap.
-function flame(x, y, size) {
-  const at = (a, b) => [x + a * size, y + b * size], lean = 0.12 * Math.sin(game.clock * 9 + x);
-  ctx.moveTo(...at(0.1 + lean, -1.15));   // the tall tongue
-  ctx.bezierCurveTo(...at(0.05, -0.6), ...at(0.62, -0.45), ...at(0.52, 0.1));
-  ctx.bezierCurveTo(...at(0.45, 0.6), ...at(-0.5, 0.6), ...at(-0.54, 0.05));
-  ctx.quadraticCurveTo(...at(-0.6, -0.3), ...at(-0.42 + lean, -0.62));   // the small one
-  ctx.quadraticCurveTo(...at(-0.36, -0.3), ...at(-0.2, -0.28));
-  ctx.quadraticCurveTo(...at(-0.16, -0.75), ...at(0.1 + lean, -1.15));
+function flame(x, y, size, lean = 0.12 * Math.sin(game.clock * 9 + x), on = ctx) {
+  const at = (a, b) => [x + a * size, y + b * size];
+  on.moveTo(...at(0.1 + lean, -1.15));   // the tall tongue
+  on.bezierCurveTo(...at(0.05, -0.6), ...at(0.62, -0.45), ...at(0.52, 0.1));
+  on.bezierCurveTo(...at(0.45, 0.6), ...at(-0.5, 0.6), ...at(-0.54, 0.05));
+  on.quadraticCurveTo(...at(-0.6, -0.3), ...at(-0.42 + lean, -0.62));   // the small one
+  on.quadraticCurveTo(...at(-0.36, -0.3), ...at(-0.2, -0.28));
+  on.quadraticCurveTo(...at(-0.16, -0.75), ...at(0.1 + lean, -1.15));
 }
 
 function zigzag(x, y, points, inner, outer) {
@@ -1210,28 +1210,45 @@ function drawEnemy(e) {
   ctx.restore();
 }
 
-// What your upgrades do to enemies, drawn in one go for all of them.
+// What your upgrades do to enemies: ripples (QUICKSAND) and flames (SLOW BURN). Each picture is
+// painted once, in real screen pixels, and then only copied. That keeps a crowd of hundreds smooth.
+const FRAMES = 8;
+let sprites = {}, spritesFor = 0;   // painted for this view.scale
+
+function sprite(kind, type, frame) {
+  const key = kind + type + frame;
+  if (sprites[key]) return sprites[key];
+  const image = sprites[key] = document.createElement('canvas'), on = image.getContext('2d');
+  const r = CFG.enemy[type].radius, t = frame / FRAMES * TAU;
+  image.width = image.height = Math.ceil((r * 3 + 40) * view.scale);
+  on.translate(image.width / 2, image.width / 2);
+  on.scale(view.scale, view.scale);
+  on.fillStyle = on.strokeStyle = COLOR.fire;
+  on.beginPath();
+  if (kind === 'flames') {
+    on.globalAlpha = 0.95;
+    for (const i of [-1, 0, 1]) flame(i * r * 0.6, -r * 0.75, (12 + r * 0.4) * (i ? 0.7 : 1) * (1 + 0.2 * Math.sin(t + i * 2)), 0.12 * Math.sin(t + i), on);
+    on.fill();
+  } else {
+    const d = r * 1.35 + 6 + 3 * Math.sin(t);
+    for (const from of [0.5, 0.5 + Math.PI]) { on.moveTo(Math.cos(from) * d, Math.sin(from) * d); on.arc(0, 0, d, from, from + 2.1); }
+    on.globalAlpha = 0.6;
+    on.lineWidth = 3;
+    on.lineCap = 'round';
+    on.stroke();
+  }
+  return image;
+}
+
 function drawOnEnemies() {
+  if (spritesFor !== view.scale) { sprites = {}; spritesFor = view.scale; }
+  const k = view.scale, stamp = (kind, e, speed) => {
+    const image = sprite(kind, e.type, Math.floor(game.clock * speed + e.speed) % FRAMES), half = image.width / 2;
+    ctx.drawImage(image, (Math.round(e.x * k + view.x - half) - view.x) / k, (Math.round(e.y * k + view.y - half) - view.y) / k, image.width / k, image.width / k);
+  };
   const seen = game.enemies.filter(e => Math.hypot(e.x - CX, e.y - CY) < CFG.spawnDistance - 130);
-  ctx.strokeStyle = ctx.fillStyle = COLOR.fire;
-  ctx.lineCap = 'round';
-  ctx.beginPath();   // QUICKSAND: ripples around those who sink in
-  for (const e of seen) if (e.sunk) for (const from of [0.5, 0.5 + Math.PI]) {
-    const d = e.radius * 1.35 + 6 + 3 * Math.sin(game.clock * 6 + e.speed);
-    ctx.moveTo(e.x + Math.cos(from) * d, e.y + Math.sin(from) * d);
-    ctx.arc(e.x, e.y, d, from, from + 2.1);
-  }
-  ctx.globalAlpha = 0.6;
-  ctx.lineWidth = 3;
-  ctx.stroke();
-  ctx.beginPath();   // SLOW BURN: flames on their backs
-  for (const e of seen) if (e.alight > 0) for (const i of [-1, 0, 1]) {
-    const size = (12 + e.radius * 0.4) * (i ? 0.7 : 1) * (1 + 0.2 * Math.sin(game.clock * 16 + i * 2 + e.speed));
-    flame(e.x + i * e.radius * 0.6, e.y - e.radius * 0.75, size);
-  }
-  ctx.globalAlpha = 0.95;
-  ctx.fill();
-  ctx.globalAlpha = 1;
+  for (const e of seen) if (e.sunk) stamp('ripples', e, 8);
+  for (const e of seen) if (e.alight > 0) stamp('flames', e, 20);
 }
 
 function drawShots() {
