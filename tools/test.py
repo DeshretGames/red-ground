@@ -337,7 +337,7 @@ with sync_playwright() as p:
     crown('rising',still+"big(500);const e=addEnemy('heavy',CX+rimAt(0)*.9,CY);e.speed=0;e.push=0;e.hp=99;const o=addEnemy('heavy',CX+rimAt(0)*.5,CY);o.speed=0;o.push=0;o.hp=99;go(60)","game.enemies.map(e=>e.hp<99).join()",lambda a,b:a=='false,false' and b=='true,false')
     crown('splinter',"for(const d of [120,190,260,330])for(const a of [-.5,-.25,0,.25,.5]){const e=addEnemy('heavy',CX+d*Math.cos(a),CY+d*Math.sin(a));e.speed=0;e.push=0;e.hp=e.hpMax=99}window.m=0;for(let i=0;i<30;i++){update(1/90);m=Math.max(m,...game.shots.map(s=>s.piece||0))}","m",lambda a,b:a==1 and b==2)
     lose="ground.goal=60;ground.size=60;shapeGround(0);game.player.safe=0;game.player.reload=1e9;addEnemy('normal',game.player.x+20,CY).hp=99;for(let i=0;i<30&&game.state=='play';i++)update(1/90)"
-    ev("quiet(...pair('secondLife',3));"+lose); t=ev(say); pg.wait_for_timeout(60); pg.screenshot(path=S+'crown_secondLife.png')
+    ev("quiet(...pair('secondLife',3));"+lose+";go(40)"); t=ev(say); pg.wait_for_timeout(60); pg.screenshot(path=S+'crown_secondLife.png')
     chk('crowned secondLife: survives losing everything, once',ev("[game.state,game.reborn,ground.goal>=200]")==['play',True,True] and 'YOU LIVE AGAIN' in t,t); ev("game.enemies=[];"+lose); chk('the second time is the end',ev("game.state")=='over')
     ev("quiet(['last',3],['harvest',2]);"+lose); chk('not crowned: no second life',ev("game.state")=='over')
     ev("quiet(...pair('secondLife',3));game.reborn=true;pauseGame()"); chk('pause says when it is used up','Your second life is used up.' in ev(say)); ev("newGame('play')"); chk('a new run has it again',ev("game.reborn")==False)
