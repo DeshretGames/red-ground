@@ -2,6 +2,11 @@
 <!--
   Red Ground (working title), by Deshret Games
 
+  v0.7  A run is 10 even waves, then YOU WIN. Fewer enemies at once, they keep apart, and every hit shows.
+        Stat cards (DAMAGE, FIRE RATE, RANGE, GROUND). 6 combos instead of 12, one partner per upgrade: the
+        two marks are halves of one shape. Cards and pause speak in marks. OVERFLOW shows when it is ready.
+        Removed: 6 combos and crowning as a separate step. A combo does its big thing from the start.
+        Skipped on purpose: sound and music (session 8), saving the best wave (backlog).
   v0.6  A run holds 5 different upgrades. When both upgrades of a combo reach level 3 it is CROWNED and does
         something new. Cards say in words what they complete, crown or still need. The pause screen has two
         parts: what you have, and what is one card away.
@@ -41,29 +46,35 @@
 
 // ---------- Settings: every number that changes how the game feels ----------
 const CFG = {
-  ground: { start: 260, max: 400, gone: 45 },
+  ground: { start: 260, max: 360, gone: 45 },
   player: { radius: 17, speed: 430, accel: 16, safeTime: 1.3 },
   shove:  { radius: 320, force: 1900 },   // a hit throws the crowd back, so there is a way out
   gun:    { range: 300, delay: 0.42, speed: 1200, damage: 1 },
   // loss: ground lost when it touches you. gain: ground won when it dies. push: how far shots shove it.
   enemy: {
-    normal: { radius: 20, speed: 165, hp: 2, loss: 60, gain: 4,  push: 1 },
-    fast:   { radius: 13, speed: 300, hp: 1, loss: 52, gain: 2,  push: 1 },
-    heavy:  { radius: 42, speed: 95,  hp: 9, loss: 110, gain: 10, push: 0.15 },
+    normal: { radius: 20, speed: 165, hp: 1.5, loss: 60, gain: 4,  push: 1 },
+    fast:   { radius: 13, speed: 300, hp: 0.8, loss: 52, gain: 2,  push: 1 },
+    heavy:  { radius: 42, speed: 95,  hp: 8, loss: 110, gain: 10, push: 0.3 },
   },
+  space: { apart: 1.4, force: 40 },   // enemies keep this many times their size between them, so a crowd never becomes one pile
   spawnDistance: 900,
   // Each wave sends these enemies over this many seconds. It ends when all are dead.
+  // live: the most that can be alive at once, the rest wait for room. hp and speed: times the enemy's own.
+  // feed: times the ground a kill gives. Later waves send more enemies, so each one feeds you less and a hit still counts.
   waves: [
-    { seconds: 26, normal: 25 },
-    { seconds: 28, normal: 34, fast: 12 },
-    { seconds: 29, normal: 42, fast: 22, heavy: 8 },
-    { seconds: 30, normal: 80, fast: 60, heavy: 20 },
-    { seconds: 32, normal: 130, fast: 115, heavy: 44 },
+    { seconds: 25, normal: 24,  fast: 0,   heavy: 0,  live: 14, hp: 1,    speed: 1,    feed: 1 },
+    { seconds: 26, normal: 28,  fast: 3,   heavy: 0,  live: 16, hp: 1.02, speed: 1,    feed: 1 },
+    { seconds: 27, normal: 30,  fast: 6,   heavy: 1,  live: 18, hp: 1.04, speed: 1,    feed: 0.9 },
+    { seconds: 28, normal: 35,  fast: 10,  heavy: 2,  live: 20, hp: 1.09, speed: 1,    feed: 0.8 },
+    { seconds: 29, normal: 43,  fast: 15,  heavy: 3,  live: 23, hp: 1.17, speed: 1.02, feed: 0.68 },
+    { seconds: 30, normal: 53,  fast: 23,  heavy: 6,  live: 26, hp: 1.3,  speed: 1.04, feed: 0.54 },
+    { seconds: 31, normal: 68,  fast: 35,  heavy: 9,  live: 30, hp: 1.6,  speed: 1.06, feed: 0.42 },
+    { seconds: 31, normal: 88,  fast: 53,  heavy: 15, live: 33, hp: 2.15, speed: 1.09, feed: 0.3 },
+    { seconds: 31, normal: 117, fast: 80,  heavy: 24, live: 37, hp: 3.05, speed: 1.12, feed: 0.18 },
+    { seconds: 31, normal: 152, fast: 114, heavy: 36, live: 40, hp: 4.1,  speed: 1.15, feed: 0.1 },
   ],
-  // Wave 6 and later: wave 5 again, changed once more for every wave after it.
-  // more: extra enemies, as a share of wave 5, up to moreMax. speed: extra speed, up to speedMax.
-  // hp: health is multiplied by this in each of the first steep waves, then by hpLater. It never stops growing, so nobody plays forever.
-  endless: { more: 0.04, moreMax: 0.3, speed: 0.1, speedMax: 0.6, hp: 2.1, steep: 4, hpLater: 1.7 },
+  // KEEP GOING: wave 10 again, and for every wave after it this much more. Health never stops growing. Speed ends the runs that health cannot.
+  endless: { more: 0.04, moreMax: 0.6, live: 1, liveMax: 60, speed: 0.03, speedMax: 0.9, hp: 1.25 },
   waveEndPause: 0.6,
   // Stay on one spot while enemies are near and the ground dries under you.
   // show: cracks start. wait: they reach the edge and the loss starts. heal: seconds to close.
@@ -75,96 +86,76 @@ const CFG = {
 
   places: 5,        // different upgrades in one run. Once all are taken, cards only raise what you own
 
+  // Stat cards take no place and can come again and again. [a, b, c]: what a COMMON, RARE and CROWN card adds.
+  // DAMAGE makes everything you do stronger, not only the gun. FIRE RATE is a share of the starting rate.
+  // GROUND raises the most ground you can have, and fills it.
+  stats: { damage: [0.5, 1, 1.5], rate: [0.3, 0.6, 1], range: [50, 90, 140], ground: [40, 70, 100] },
+  limit: { range: 540, ground: 460 },   // more would leave the screen. A stat at its limit is no longer offered
+
   // Upgrades. [a, b, c] is the value at level 1, 2 and 3.
-  twin:     { targets: [2, 3, 4] },
-  pierce:   { damage: [2, 3, 4] },
-  trail:    { gap: 34, again: 0.35, radius: [30, 42, 56], life: [1.8, 2.4, 3], damage: [1, 2, 4] },   // again: seconds between two burns
-  ring:     { share: [0.5, 0.6, 0.7] },
-  edgeWalk: { reach: 95, rate: [2, 2.5, 3] },
-  burst:    { radius: [150, 185, 225], damage: [1, 2, 4] },
-  overflow: { reach: [170, 230, 300], time: 0.4, damage: [2, 4, 8], again: 1 },   // again: seconds before the next one
-  lastStand: { from: 400, rate: [2, 2.6, 3.2] },   // normal at this ground, rising evenly to rate at ground.gone
-  quake:    { radius: [320, 400, 480], damage: [2, 5, 10] },
-  roots:    { wait: 0.3, damage: [3, 4.5, 6], still: 60 },   // still: slower than this counts as standing
-  sand:     { speed: [0.75, 0.6, 0.45] },          // enemy speed on your ground
-  harvest:  { grow: [2, 3, 4] },
+  twin:     { targets: [2, 3, 4], extra: 0.6 },   // extra: how strong the shots at the other enemies are
+  pierce:   { damage: [1.3, 1.6, 1.9] },
+  trail:    { gap: 34, again: 0.35, radius: [30, 38, 46], life: [1.8, 2.2, 2.6], damage: [0.7, 0.95, 1.2] },   // again: seconds between two burns
+  ring:     { share: [0.35, 0.4, 0.45] },
+  edgeWalk: { reach: 95, rate: [1.6, 1.9, 2.2] },
+  burst:    { radius: [120, 128, 136], damage: [0.55, 0.65, 0.75] },
+  overflow: { reach: [160, 185, 210], time: 0.4, damage: [1.2, 1.5, 1.8], again: 1 },   // again: seconds before the next one
+  lastStand: { rate: [1.8, 2.2, 2.6] },        // normal on a full ground, rising evenly to rate at ground.gone
+  quake:    { radius: [300, 330, 360], damage: [1.6, 2, 2.4] },
+  roots:    { wait: 0.3, damage: [2.5, 3.25, 4], still: 60 },   // still: slower than this counts as standing
+  sand:     { speed: [0.75, 0.65, 0.55] },          // enemy speed on your ground
+  harvest:  { grow: [2.5, 3.25, 4] },
 
   // Luck. The first choice has these chances, each wave after it adds a little. The rest is COMMON.
-  luck: { rare: 0.21, rareUp: 0.01, rareMax: 0.33, crown: 0.04, crownUp: 0.005, crownMax: 0.1, combo: 2.2 },   // combo: how much more often a card comes that completes one
+  // combo: how much more often a card comes that completes one. stats2: how often a choice has two stats instead of one.
+  luck: { rare: 0.21, rareUp: 0.01, rareMax: 0.33, crown: 0.04, crownUp: 0.005, crownMax: 0.1, combo: 3, stats2: 0.2 },
 
-  // Combos. They grow with the levels of their two upgrades where that makes sense.
-  tremor:     { again: 2.5, force: 700 },
-  fourWinds:  { targets: 2 },
-  wildfire:   { radius: 62, life: 2.2, most: 60 },   // most: fires at one time
-  slowBurn:   { time: 2 },
-  fury:       { time: 3 },
-  secondLife: { under: 220, grow: 3 },
-  borderland: { reach: 110, grow: 3 },
-  longArm:    { range: 500 },
-  stuck:      { time: 1.6, radius: 150, damage: [1, 2, 4] },   // a frozen enemy cannot hurt you. Killed while frozen it shatters: damage by the QUICKSAND level
-  minefield:  { radius: 1.5, damage: 2 },            // times BURST
-  rising:     { max: 540, tall: 0.35, again: 0.5 },  // again: OVERFLOW waves come this much sooner on the new land. tall: the extra ground grows mostly sideways, where the screen has room
-  splinter:   { share: 0.5, turn: 0.5 },             // two pieces, each with this share of the damage
-  momentTime: 2.2,                                   // seconds a new combo shows its name
-
-  // Crowned combos: both upgrades at level 3. Each one adds something new to its combo.
+  // Combos. [a, b]: a with both upgrades at level 1, b with both at level 3, evenly in between.
   // share: a part of the full health of the enemy that died, so it stays useful when enemies get tougher.
-  crowned: {
-    time: 2.8,                                       // seconds the big moment lasts
-    tremor:     { after: 0.45, wider: 1.5 },         // the second shake: seconds later, times QUAKE's radius
-    fourWinds:  { ways: 8, share: 0.5 },             // share: of the gun's damage
-    wildfire:   { jumps: 3, reach: 170, time: 1.4 }, // time: seconds an enemy burns after fire jumped to it
-    slowBurn:   { radius: 130, share: 0.3 },
-    fury:       { shots: 28, damage: 10 },
-    secondLife: { ground: 260, safe: 2.5, reach: 700 },
-    borderland: { reach: 420, share: 0.6 },
-    longArm:    { life: 0.45 },                      // seconds before a shot turns back
-    stuck:      { time: 1 },
-    minefield:  { most: 16, life: 9, arm: 0.5, touch: 14, radius: 170 },   // arm: seconds before it can go off
-    rising:     { damage: 8, again: 0.4 },
-  },
+  tremor:     { again: [2.4, 1.7], force: 700, damage: 1.5, after: 0.4, wider: 1.5 },   // damage: times QUAKE's. after: seconds until the second shake, wider: times its radius
+  splinter:   { share: [0.5, 0.85], turn: 0.5, speed: 820, life: 0.36, times: 2 },            // each hit makes two pieces with this share of the damage, and those split again
+  secondLife: { under: 0.62, grow: [2, 3], ground: [220, 320], safe: 2.5, reach: 700 },   // under: this share of a full ground. ground: what you come back with, once a run
+  borderland: { reach: 110, grow: [1.5, 2.5], shards: [1, 3], share: [0.3, 0.45], far: 460 },
+  wildfire:   { radius: [66, 90], life: 2.2, most: 40, jumps: [2, 4], far: 180, time: 1.4 },   // time: seconds an enemy burns after fire jumped to it
+  stuck:      { time: [1.3, 1.9], radius: [150, 200], share: [0.3, 0.5], spread: 0.9 },        // killed while frozen it shatters: hurts those near and freezes them for spread seconds
+  momentTime: 2.4,                                   // seconds a new combo shows its name
 };
 
-const UPGRADES = {   // line: what it does at level l
-  twin:   { name: 'TWIN SHOT',    line: l => `You shoot ${['', 'one', 'two', 'three', 'four', 'five'][val(CFG.twin.targets, l)]} enemies at once.` },
-  pierce: { name: 'PIERCE',       line: () => 'Strong shots that go through enemies.' },
-  trail:  { name: 'FIRE TRAIL',   line: () => 'Moving leaves fire that burns enemies.' },
-  ring:   { name: 'RING OF FIRE', line: l => `Enemies lose ${percent(val(CFG.ring.share, l))} of their health at your edge.` },
-  walker: { name: 'EDGE WALKER',  line: l => `You shoot ${val(CFG.edgeWalk.rate, l)} times as fast near the edge.` },
-  burst:  { name: 'BURST',        line: () => 'Killed enemies explode.' },
-  overflow: { name: 'OVERFLOW',   line: () => 'Ground full: kills send a wave from your edge.' },
-  last:   { name: 'LAST STAND',   line: () => 'The smaller your ground, the faster you shoot.' },
-  quake:  { name: 'QUAKE',        line: () => 'When you get hit, everyone near takes damage.' },
-  roots:  { name: 'DEEP ROOTS',   line: () => 'Stand still to hit harder, until the edge crumbles.' },
-  sand:   { name: 'QUICKSAND',    line: () => 'Enemies walk slower on your ground.' },
-  harvest: { name: 'HARVEST',     line: () => 'Kills grow your ground more.' },
+const UPGRADES = {   // line: at most 6 words, only on a new card and on the pause screen
+  twin:     { name: 'TWIN SHOT',    line: 'Shoot more enemies at once' },
+  pierce:   { name: 'PIERCE',       line: 'Shots go through enemies' },
+  trail:    { name: 'FIRE TRAIL',   line: 'Moving leaves fire behind you' },
+  ring:     { name: 'RING OF FIRE', line: 'Your edge burns enemies' },
+  walker:   { name: 'EDGE WALKER',  line: 'Shoot faster near the edge' },
+  burst:    { name: 'BURST',        line: 'Killed enemies explode' },
+  overflow: { name: 'OVERFLOW',     line: 'Full ground: kills send a wave' },
+  last:     { name: 'LAST STAND',   line: 'Smaller ground, faster shots' },
+  quake:    { name: 'QUAKE',        line: 'Getting hit shakes the ground' },
+  roots:    { name: 'DEEP ROOTS',   line: 'Stand still to hit harder' },
+  sand:     { name: 'QUICKSAND',    line: 'Enemies walk slower on your ground' },
+  harvest:  { name: 'HARVEST',      line: 'Kills grow your ground more' },
 };
+const STATS = { damage: 'DAMAGE', rate: 'FIRE RATE', range: 'RANGE', ground: 'GROUND' };
 const TOP = 3;   // the highest level
 const val = (values, level) => values[level - 1];   // the value of a [a, b, c] setting at a level
-const percent = n => `${Math.round(n * 100)}%`;
 
-// Two upgrades each, active as soon as both are owned at any level. Every upgrade is in exactly two.
-// line: what it does. crown: what it does on top of that once both upgrades are at level 3.
+// Every upgrade has one partner. of: the left half of the mark, then the right half.
 const COMBOS = {
-  tremor:     { of: ['roots', 'quake'],     name: 'TREMOR',      line: 'Stand still: the ground shakes.',    crown: 'A second, wider shake follows.' },
-  fourWinds:  { of: ['roots', 'twin'],      name: 'FOUR WINDS',  line: 'Stand still: two more targets.',     crown: 'Shots also fly in 8 directions.' },
-  wildfire:   { of: ['trail', 'burst'],     name: 'WILDFIRE',    line: 'Explosions leave fire behind.',      crown: 'Fire jumps from enemy to enemy.' },
-  slowBurn:   { of: ['trail', 'ring'],      name: 'SLOW BURN',   line: 'Fire sticks to enemies.',            crown: 'Burning enemies explode on death.' },
-  fury:       { of: ['last', 'quake'],      name: 'FURY',        line: 'Get hit: shoot fast for 3 seconds.', crown: 'Get hit: fire a ring of shots.' },
-  secondLife: { of: ['last', 'harvest'],    name: 'SECOND LIFE', line: 'On a tiny ground, kills grow it 3x.', crown: 'Lose all your ground and live, once.' },
-  borderland: { of: ['walker', 'overflow'], name: 'BORDERLAND',  line: 'Kills near the edge grow it 3x.',    crown: 'Kills near the edge throw a shard.' },
-  longArm:    { of: ['walker', 'pierce'],   name: 'LONG ARM',    line: 'Near the edge, shots fly further.',  crown: 'Near the edge, shots come back.' },
-  stuck:      { of: ['sand', 'ring'],       name: 'STUCK',       line: 'Enemies freeze at your edge.',       crown: 'Shattered enemies freeze others.' },
-  minefield:  { of: ['sand', 'burst'],      name: 'MINEFIELD',   line: 'Bigger explosions on your ground.',  crown: 'Explosions leave mines behind.' },
-  rising:     { of: ['harvest', 'overflow'], name: 'RISING LAND', line: 'Full ground grows past its limit.', crown: 'The new land burns enemies.' },
-  splinter:   { of: ['pierce', 'twin'],     name: 'SPLINTER',    line: 'Shots split when they hit.',         crown: 'The pieces split again.' },
+  tremor:     { of: ['roots', 'quake'],     name: 'TREMOR',      line: 'Stand still: the ground shakes' },
+  splinter:   { of: ['twin', 'pierce'],     name: 'SPLINTER',    line: 'Shots split when they hit' },
+  secondLife: { of: ['last', 'harvest'],    name: 'SECOND LIFE', line: 'Heal fast when hurt. Live twice' },
+  borderland: { of: ['walker', 'overflow'], name: 'BORDERLAND',  line: 'Kills near the edge throw shards' },
+  wildfire:   { of: ['trail', 'burst'],     name: 'WILDFIRE',    line: 'Explosions leave fire that jumps' },
+  stuck:      { of: ['sand', 'ring'],       name: 'STUCK',       line: 'Enemies freeze at your edge' },
 };
+const COMBO_OF = {}, PARTNER = {};
+for (const id in COMBOS) COMBOS[id].of.forEach((up, i) => { COMBO_OF[up] = id; PARTNER[up] = COMBOS[id].of[1 - i]; });
 const active = (id, has = game.has) => COMBOS[id].of.every(up => has[up]);
 const activeCombos = (has = game.has) => Object.keys(COMBOS).filter(id => active(id, has));
-const crowned = (id, has = game.has) => COMBOS[id].of.every(up => has[up] === TOP);
-const partner = (combo, up) => COMBOS[combo].of.find(id => id !== up);
+// The value of an [a, b] combo setting at the levels he has now.
+const grown = (id, [a, b]) => a + (b - a) * (game.has[COMBOS[id].of[0]] + game.has[COMBOS[id].of[1]] - 2) / (2 * TOP - 2);
 const placesLeft = () => Math.max(0, CFG.places - Object.keys(game.has).length);
-const RARITY = ['', 'COMMON', 'RARE', 'CROWN'];   // by how many levels the card gives
+const RARITY = ['', 'COMMON', 'RARE', 'CROWN'];   // by how much the card gives
 
 const COLOR = {
   dark:   '#080405',
@@ -174,9 +165,9 @@ const COLOR = {
   bone:   '#f6e9dc',
   clay:   '#c4937a',   // dry ground
   crack:  '#3a100f',
-  fire:   '#ffa53a',   // everything your upgrades burn
-  joint:  '#5e2a12',   // the band that joins the marks of a combo
-  risen:  '#d23a2e',   // new land past the old limit
+  fire:   '#ffa53a',   // everything your upgrades do
+  ember:  '#d4581c',   // fire that lies on the ground: darker, so you and the enemies stand out on it
+  joint:  '#5e2a12',   // behind the marks of a combo
   rare:   '#45cbc0',   // RARE cards only. CROWN is bone with red crowns
 };
 
@@ -223,8 +214,8 @@ addEventListener('keydown', e => {
   }
   if (game.state === 'choose' && !e.repeat && game.chooseTime > CFG.pickLock) {
     const n = /^(?:Digit|Numpad)([123])$/.exec(e.code);
-    if (n) { if (n[1] <= game.offer.length) pickUpgrade(n[1] - 1); }
-    else if (e.code === 'Space' || e.code === 'Enter') pickUpgrade(game.cursor);
+    if (n) { if (n[1] <= game.offer.length) pickCard(n[1] - 1); }
+    else if (e.code === 'Space' || e.code === 'Enter') pickCard(game.cursor);
     else if (DIRS[e.code]) moveCursor(game.offer.length, e.code);
   } else if (game.state === 'won' && !e.repeat && game.wonTime > CFG.winLock) {
     const n = /^(?:Digit|Numpad)([12])$/.exec(e.code);
@@ -247,10 +238,13 @@ function newGame(state) {
   game = {
     state, time: 0, clock: game ? game.clock : 0,
     freeze: 0, shake: 0, hint: state === 'ready' ? 1 : 0, overTime: 0,
-    player: { x: CX, y: CY, vx: 0, vy: 0, safe: 0, reload: 0, aim: 0, size: 1, spotX: CX, spotY: CY, still: 0, here: 0, crumb: 0, stand: 0, root: 0, planted: false, tremorIn: 0, echo: null, fury: 0, fireX: 1e9, fireY: 1e9 },
-    enemies: [], shots: [], seeds: [], bits: [], fires: [], blasts: [], cracks: [], pulses: [], pulseIn: 0, flares: [], moments: [], mines: [], sparks: [], reborn: false,
-    wave: 0, waveTime: 0, queue: [], waveTotal: 0, bar: 1, endIn: 0, tough: { speed: 1, hp: 1 },
+    player: { x: CX, y: CY, vx: 0, vy: 0, safe: 0, reload: 0, aim: 0, size: 1, spotX: CX, spotY: CY, still: 0, here: 0, crumb: 0, stand: 0, root: 0, tremorIn: 0, echo: null, fireX: 1e9, fireY: 1e9 },
+    enemies: [], shots: [], seeds: [], bits: [], pops: [], fires: [], blasts: [], cracks: [], pulses: [], pulseIn: 0, flares: [], moments: [], sparks: [], reborn: false,
+    wave: 0, waveTime: 0, queue: [], waveTotal: 0, bar: 1, endIn: 0, live: 0, tough: { speed: 1, hp: 1, feed: 1 },
     has: {},   // upgrade: level
+    stats: { damage: CFG.gun.damage, rate: 1, range: CFG.gun.range, ground: CFG.ground.max },
+    fired: {},   // combo: { n: how often it worked, at: when it last did }
+    hits: 0,
     offer: [], cursor: 0, chooseTime: 0, wonTime: 0,
   };
   startWave(0);
@@ -294,7 +288,6 @@ function shapeGround(dt) {
     g.bumpV[i] += (near * 260 - g.bump[i] * 90 - g.bumpV[i] * 11) * dt;
   }
   const breath = Math.sin(t * 2.2) * 0.012;
-  const extra = active('rising') && game.state !== 'won' ? Math.max(0, g.size - CFG.ground.max) : 0;
   for (let i = 0; i < N; i++) {
     g.bump[i] += g.bumpV[i] * dt;
     const a = i / N * TAU;
@@ -303,9 +296,8 @@ function shapeGround(dt) {
       + 0.035 * Math.sin(a * 5 - t * 0.40 + 1.7)
       + 0.018 * Math.sin(a * 8 + t * 0.60);
     // Bumps fade with the ground, so a tiny patch cannot turn inside out.
-    const up = Math.abs(Math.sin(a));
-    g.rim[i] = Math.max(0, (g.size - extra * (1 - CFG.rising.tall) * up * up) * wave + g.bump[i] * Math.min(1, g.size / 150));
-    if (extra) g.rim[i] = Math.min(g.rim[i], (CY - 12) / up);   // RISING LAND still fits the screen
+    g.rim[i] = Math.max(0, g.size * wave + g.bump[i] * Math.min(1, g.size / 150));
+    if (game.state !== 'won') g.rim[i] = Math.min(g.rim[i], (CY - 8) / Math.abs(Math.sin(a)));   // a full ground still fits the screen
   }
 }
 
@@ -331,17 +323,21 @@ function pushRim(angle, force) {
 
 // ---------- Rules ----------
 function waveSpec(n) {   // what wave n sends, and how tough it is
-  if (n < CFG.waves.length) return { ...CFG.waves[n], speed: 1, hp: 1 };
-  const base = CFG.waves[CFG.waves.length - 1], e = CFG.endless, k = n - CFG.waves.length + 1;
-  const spec = { seconds: base.seconds, speed: 1 + Math.min(e.speedMax, e.speed * k), hp: e.hp ** Math.min(k, e.steep) * e.hpLater ** Math.max(0, k - e.steep) };
+  const top = CFG.waves.length - 1, base = CFG.waves[Math.min(n, top)], k = Math.max(0, n - top), e = CFG.endless;
+  const spec = { ...base };
+  if (!k) return spec;
   for (const type in CFG.enemy) spec[type] = Math.round(base[type] * (1 + Math.min(e.moreMax, e.more * k)));
+  spec.live = Math.min(e.liveMax, base.live + e.live * k);
+  spec.speed = base.speed + Math.min(e.speedMax, e.speed * k);
+  spec.hp = base.hp * e.hp ** k;
   return spec;
 }
 
 function startWave(n) {
   const w = waveSpec(n);
   game.wave = n;
-  game.tough = { speed: w.speed, hp: w.hp };
+  game.live = w.live;
+  game.tough = { speed: w.speed, hp: w.hp, feed: w.feed };
   game.waveTime = 0;
   game.endIn = CFG.waveEndPause;
   game.queue = [];
@@ -364,9 +360,9 @@ function waveLeft() {   // 1 = all still to kill, 0 = none
 
 function addEnemy(type, x, y) {
   const base = CFG.enemy[type];
-  // Health is a whole number. 2.4 means some have 2 and some have 3, so every wave is a small step up.
-  const hp = Math.floor(base.hp * game.tough.hp + (game.tough.hp > 1 ? Math.random() : 0));
-  const e = { type, ...base, speed: base.speed * game.tough.speed, hp, hpMax: hp, x, y, kx: 0, ky: 0, flash: 0, burnIn: 0, ringed: false, face: 0, alight: 0, jumps: 0, scorch: 0, scorchIn: 0, frozen: 0, sunk: false };
+  // From wave 2 on, no two have quite the same health. So a little more damage always kills some of them one shot sooner.
+  const hp = base.hp * game.tough.hp * (game.tough.hp > 1 ? 0.85 + Math.random() * 0.3 : 1);
+  const e = { type, ...base, speed: base.speed * game.tough.speed, hp, hpMax: hp, x, y, kx: 0, ky: 0, flash: 0, aimed: 0, burnIn: 0, ringed: false, face: 0, alight: 0, jumps: 0, frozen: 0, sunk: false };
   game.enemies.push(e);
   return e;
 }
@@ -378,68 +374,70 @@ function spawnEnemy(type) {
 
 function runWave(dt) {
   game.waveTime += dt;
-  while (game.queue.length && game.queue[0].at <= game.waveTime) spawnEnemy(game.queue.shift().type);
+  while (game.queue.length && game.queue[0].at <= game.waveTime && game.enemies.length < game.live) spawnEnemy(game.queue.shift().type);
   if (game.queue.length || game.enemies.length || game.seeds.length) return;
   game.endIn -= dt;
   if (game.endIn > 0) return;
-  if (game.wave === CFG.waves.length - 1) win(); else nextWave();
+  if (game.wave === CFG.waves.length - 1) win(); else offerCards();
 }
 
-// What a card can be: anything below level 3 while a place is free, then only what you own.
+// What an upgrade card can be: anything below level 3 while a place is free, then only what you own.
 const canCome = () => Object.keys(UPGRADES).filter(id => (game.has[id] || 0) < TOP && (game.has[id] || placesLeft()));
+// Would picking this upgrade switch its combo on?
+const completes = id => !game.has[id] && !!game.has[PARTNER[id]];
 
-function nextWave() {   // choose first, unless there is nothing left to choose
-  if (canCome().length) { offerUpgrades(); return; }
-  game.state = 'play';
-  startWave(game.wave + 1);
+function rollRarity() {
+  const l = CFG.luck, crown = Math.min(l.crownMax, l.crown + l.crownUp * game.wave), rare = Math.min(l.rareMax, l.rare + l.rareUp * game.wave);
+  const luck = Math.random();
+  return luck < crown ? 3 : luck < crown + rare ? 2 : 1;
 }
 
-// The combos that picking this upgrade would switch on.
-const completes = id => game.has[id] ? [] : Object.keys(COMBOS).filter(c => COMBOS[c].of.includes(id) && COMBOS[c].of.some(up => game.has[up]));
-
-// The combos that this card would crown.
-const crowns = ({ id, to }) => to < TOP ? [] : Object.keys(COMBOS).filter(c => COMBOS[c].of.includes(id) && game.has[partner(c, id)] === TOP);
-
-// Rarity is how many levels a card really gives, so a card never looks better than it is:
-// level 1 can only gain 2 (RARE at most), level 2 only 1 (always COMMON).
+// Rarity is how much a card really gives, so a card never looks better than it is:
+// level 1 can only gain 2 (RARE at most), level 2 only 1 (always COMMON). The same for a stat close to its limit.
 function rollCard(id) {
-  const l = CFG.luck, crown = Math.min(l.crownMax, l.crown + l.crownUp * game.wave), rare = Math.min(l.rareMax, l.rare + l.rareUp * game.wave);
-  const luck = Math.random(), from = game.has[id] || 0;
-  const to = Math.min(TOP, from + (luck < crown ? 3 : luck < crown + rare ? 2 : 1));
+  const from = game.has[id] || 0, to = Math.min(TOP, from + rollRarity());
   return { id, from, to, rarity: to - from };
 }
 
-function offerUpgrades() {
-  const left = canCome().map(id => ({ id, weight: completes(id).length ? CFG.luck.combo : 1 }));
+function rollStat(id, rarity = rollRarity()) {
+  const from = game.stats[id], next = r => Math.min(CFG.limit[id] || Infinity, from + val(CFG.stats[id], r));
+  while (rarity > 1 && next(rarity - 1) >= next(rarity)) rarity--;
+  return { id, stat: true, from, to: next(rarity), rarity };
+}
+
+// Two upgrades and a stat, sometimes one and two. What one side lacks the other fills, so there is always a choice.
+function offerCards() {
+  const ups = canCome().map(id => ({ id, weight: completes(id) ? CFG.luck.combo : 1 }));
+  const stats = Object.keys(STATS).filter(id => !(game.stats[id] >= CFG.limit[id]));
+  const want = Math.max(3 - stats.length, Math.random() < CFG.luck.stats2 ? 1 : 2);
   game.offer = [];
-  while (left.length && game.offer.length < 3) {
-    let at = Math.random() * left.reduce((sum, u) => sum + u.weight, 0), i = 0;
-    while (i < left.length - 1 && (at -= left[i].weight) > 0) i++;
-    game.offer.push(rollCard(left.splice(i, 1)[0].id));
+  while (ups.length && game.offer.length < want) {
+    let at = Math.random() * ups.reduce((sum, u) => sum + u.weight, 0), i = 0;
+    while (i < ups.length - 1 && (at -= ups[i].weight) > 0) i++;
+    game.offer.push(rollCard(ups.splice(i, 1)[0].id));
   }
+  while (stats.length && game.offer.length < 3) game.offer.push(rollStat(stats.splice(Math.floor(Math.random() * stats.length), 1)[0]));
   game.cursor = game.offer.length === 3 ? 1 : 0;
   game.chooseTime = 0;
   game.state = 'choose';
 }
 
-function pickUpgrade(i) {
-  const card = game.offer[i], royal = crowns(card);
-  game.moments = royal.map(id => ({ id, time: 0, crowned: true })).concat(completes(card.id).filter(id => !royal.includes(id)).map(id => ({ id, time: 0 })));
-  game.has[card.id] = card.to;
+function pickCard(i) {
+  const card = game.offer[i], p = game.player;
+  game.moments = !card.stat && completes(card.id) ? [{ id: COMBO_OF[card.id], time: 0 }] : [];
+  if (card.stat) {
+    game.stats[card.id] = card.to;
+    if (card.id === 'ground') { ground.goal = card.to; ground.glow = 1; for (let n = 0; n < 8; n++) pushRim(n / 8 * TAU, 260); }
+  } else game.has[card.id] = card.to;
   game.offer = [];
   game.shots = [];
   game.fires = [];
   game.pulses = [];
-  game.mines = [];
   game.sparks = [];
-  const p = game.player;
   p.echo = null;
-  p.stand = p.root = p.tremorIn = p.fury = 0;
-  p.planted = false;
+  p.stand = p.root = p.tremorIn = 0;
   p.fireX = 1e9;
   p.vx = p.vy = 0;
-  if (game.moments.length) { ground.glow = 1; for (let n = 0; n < 8; n++) pushRim(n / 8 * TAU, royal.length ? 520 : 260); }
-  if (royal.length) game.shake = 1;
   game.state = 'play';
   startWave(game.wave + 1);
 }
@@ -461,19 +459,34 @@ function pickEnding(i) {
   if (i === 1) { newGame('play'); return; }
   held.clear();
   ground.goal = CFG.ground.start;
-  nextWave();
+  offerCards();
 }
 
-function hurt(e, damage) {
+// A combo has just worked. Its mark top left beats, and the test counts it.
+function note(id) {
+  const f = game.fired[id] || (game.fired[id] = { n: 0, at: 0 });
+  f.n++;
+  f.at = game.clock;
+}
+
+const power = damage => damage * game.stats.damage;   // DAMAGE makes everything stronger
+
+// from: where the hit came from. Shots bring their own, stronger push.
+function hurt(e, damage, from) {
   if (e.hp <= 0) return;
   e.hp -= damage;
-  e.flash = 0.08;
+  e.flash = 0.1;
+  if (from) {
+    const dx = e.x - from.x, dy = e.y - from.y, d = Math.hypot(dx, dy) || 1;
+    e.kx += dx / d * 170 * e.push; e.ky += dy / d * 170 * e.push;
+  }
   if (e.hp <= 0) killEnemy(e);
 }
 
 function hitPlayer(enemy) {
   const p = game.player, g = ground;
   const a = Math.atan2(enemy.y - CY, enemy.x - CX);
+  game.hits++;
 
   // The lost ring breaks away into the dark.
   for (let i = 0; i < N; i += 2) {
@@ -499,44 +512,40 @@ function hitPlayer(enemy) {
     e.kx += dx / d * CFG.shove.force; e.ky += dy / d * CFG.shove.force;
   }
   if (game.has.quake) shake('quake');
-  if (active('fury')) p.fury = CFG.fury.time;
-  if (crowned('fury')) {   // a ring of shots that go through everyone
-    const c = CFG.crowned.fury;
-    for (let i = 0; i < c.shots; i++) shootAt(i / c.shots * TAU, { life: 0.6, damage: c.damage, through: true, split: true, hot: true });
-  }
   checkGround();
 }
 
-// A shot from the player. more: life, damage and what makes it special.
+// A shot from the player.
 function shootAt(angle, more) {
   const p = game.player, c = Math.cos(angle), s = Math.sin(angle), r = CFG.player.radius;
   game.shots.push({ x: p.x + c * r, y: p.y + s * r, vx: c * CFG.gun.speed, vy: s * CFG.gun.speed, hit: [], ...more });
 }
 
-// QUAKE, TREMOR and its echo: everyone near this point takes the QUAKE damage.
+// QUAKE, TREMOR and its second shake: everyone near this point takes the QUAKE damage.
 function shake(kind, p = game.player) {
-  const radius = val(CFG.quake.radius, game.has.quake) * (kind === 'echo' ? CFG.crowned.tremor.wider : 1);
+  const radius = val(CFG.quake.radius, game.has.quake) * (kind === 'echo' ? CFG.tremor.wider : 1);
   game.blasts.push({ x: p.x, y: p.y, life: 1, radius, kind });
   for (const e of game.enemies) {
     const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
     if (d >= radius) continue;
     if (kind !== 'quake') { e.kx += dx / d * CFG.tremor.force; e.ky += dy / d * CFG.tremor.force; }
-    hurt(e, val(CFG.quake.damage, game.has.quake));
+    hurt(e, power(val(CFG.quake.damage, game.has.quake)) * (kind === 'quake' ? 1 : CFG.tremor.damage));
   }
   game.enemies = game.enemies.filter(e => e.hp > 0);
 }
 
 function checkGround() {
   if (ground.goal >= CFG.ground.gone) return;
-  if (crowned('secondLife') && !game.reborn) { rebirth(); return; }
+  if (active('secondLife') && !game.reborn) { rebirth(); return; }
   ground.goal = 0;
   game.state = 'over';
 }
 
-function rebirth() {   // SECOND LIFE, crowned: once a run the ground comes back
-  const p = game.player, c = CFG.crowned.secondLife;
+function rebirth() {   // SECOND LIFE: once a run the ground comes back
+  const p = game.player, c = CFG.secondLife;
   game.reborn = true;
-  ground.goal = c.ground;
+  note('secondLife');
+  ground.goal = Math.min(groundMax(), grown('secondLife', c.ground));
   ground.glow = 1;
   p.safe = c.safe;
   game.freeze = 0.25;
@@ -547,7 +556,7 @@ function rebirth() {   // SECOND LIFE, crowned: once a run the ground comes back
     if (d < c.reach) { e.kx = dx / d * CFG.shove.force * 1.5; e.ky = dy / d * CFG.shove.force * 1.5; }
   }
   for (let n = 0; n < 8; n++) pushRim(n / 8 * TAU, 520);
-  game.moments = [{ id: 'secondLife', time: 0, crowned: true, saved: true }];
+  game.moments = [{ id: 'secondLife', time: 0, saved: true }];
 }
 
 function dryGround(dt) {
@@ -689,100 +698,87 @@ function moveCracks(dt) {
   game.cracks = game.cracks.filter(c => c.live || c.k > 0);
 }
 
+const groundMax = () => game.stats.ground;
+const smallGround = () => active('secondLife') && ground.goal < groundMax() * CFG.secondLife.under;
+
 // How much more a kill is worth. past: how far from the edge it happened.
 // Once the edge crumbles only the normal gain is left, like DEEP ROOTS ends there too.
 function growth(past) {
   const has = game.has, dry = game.player.still > CFG.dry.wait;
   const border = !dry && active('borderland') && Math.abs(past) < CFG.borderland.reach;
-  const life = !dry && active('secondLife') && ground.goal < CFG.secondLife.under;
-  const all = dry ? 1 : (has.harvest ? val(CFG.harvest.grow, has.harvest) : 1) * (border ? CFG.borderland.grow : 1) * (life ? CFG.secondLife.grow : 1);
+  const life = !dry && smallGround();
+  const all = dry ? 1 : (has.harvest ? val(CFG.harvest.grow, has.harvest) : 1) * (border ? grown('borderland', CFG.borderland.grow) : 1) * (life ? grown('secondLife', CFG.secondLife.grow) : 1);
   return { all, border, life };
 }
 
 function killEnemy(e) {
-  const a = Math.atan2(e.y - CY, e.x - CX);
+  const a = Math.atan2(e.y - CY, e.x - CX), big = e.type === 'heavy';
   const past = pastRim(e), k = growth(past);
-  game.seeds.push({ x: e.x, y: e.y, angle: a, speed: 260, gain: e.gain * k.all, border: k.border, life: k.life });
-  for (let i = 0; i < 7; i++) {
-    const b = Math.random() * TAU, v = 80 + Math.random() * 220;
+  game.seeds.push({ x: e.x, y: e.y, angle: a, speed: 260, gain: e.gain * game.tough.feed * k.all, border: k.border, life: k.life });
+  if (k.life) note('secondLife');
+  // The body bursts open, and pieces fly on in the direction it was pushed.
+  game.pops.push({ x: e.x, y: e.y, type: e.type, face: e.face, life: 1 });
+  if (big) game.shake = Math.max(game.shake, 0.35);
+  for (let i = 0; i < (big ? 14 : 7); i++) {
+    const b = Math.random() * TAU, v = 90 + Math.random() * (big ? 330 : 230);
     game.bits.push({
-      x: e.x, y: e.y, vx: Math.cos(b) * v, vy: Math.sin(b) * v,
-      size: 4 + Math.random() * 7, turn: b, life: 1, fade: 2.6, color: COLOR.rim,
+      x: e.x, y: e.y, vx: Math.cos(b) * v + e.kx * 0.4, vy: Math.sin(b) * v + e.ky * 0.4,
+      size: (big ? 8 : 5) + Math.random() * 8, turn: b, life: 1, fade: 2.4, color: COLOR.rim,
     });
   }
   if (game.has.burst) {
-    const mine = active('minefield') && past < 0;
-    const radius = val(CFG.burst.radius, game.has.burst) * (mine ? CFG.minefield.radius : 1);
-    const damage = val(CFG.burst.damage, game.has.burst) * (mine ? CFG.minefield.damage : 1);
-    game.blasts.push({ x: e.x, y: e.y, life: 1, radius, kind: mine ? 'mine' : 'burst' });
     if (active('wildfire') && game.fires.length < CFG.wildfire.most) {
-      game.fires.push({ x: e.x, y: e.y, life: CFG.wildfire.life, full: CFG.wildfire.life, radius: CFG.wildfire.radius, wild: true });
+      note('wildfire');
+      game.fires.push({ x: e.x, y: e.y, life: CFG.wildfire.life, full: CFG.wildfire.life, radius: grown('wildfire', CFG.wildfire.radius), wild: true });
     }
-    for (const o of game.enemies) {
-      if (o !== e && Math.hypot(o.x - e.x, o.y - e.y) < radius + o.radius) hurt(o, damage);
-    }
-    if (mine && crowned('minefield') && game.mines.length < CFG.crowned.minefield.most) game.mines.push({ x: e.x, y: e.y, age: 0 });
+    blastAt(e, 'burst', val(CFG.burst.radius, game.has.burst), power(val(CFG.burst.damage, game.has.burst)));
   }
-  if (e.alight > 0 && crowned('slowBurn')) blastAt(e, 'ember', CFG.crowned.slowBurn.radius, e.hpMax * CFG.crowned.slowBurn.share);
-  if (crowned('borderland') && Math.abs(past) < CFG.borderland.reach) throwShard(e);
-  if (e.frozen > 0) {   // STUCK. Crowned: those near it freeze too
-    const freeze = crowned('stuck');
-    for (const o of blastAt(e, freeze ? 'frost' : 'shatter', CFG.stuck.radius, val(CFG.stuck.damage, game.has.sand))) {
-      if (freeze && o.hp > 0) o.frozen = Math.max(o.frozen, CFG.crowned.stuck.time);
-    }
+  if (k.border || (active('borderland') && Math.abs(past) < CFG.borderland.reach)) throwShards(e);
+  if (e.frozen > 0) {   // STUCK: it shatters, and those near it freeze too
+    const c = CFG.stuck;
+    note('stuck');
+    for (const o of blastAt(e, 'shatter', grown('stuck', c.radius), e.hpMax * grown('stuck', c.share))) if (o.hp > 0) o.frozen = Math.max(o.frozen, c.spread);
   }
-  // The wait keeps OVERFLOW and BURST from setting each other off without end.
-  if (game.has.overflow && ground.goal >= CFG.ground.max && game.pulseIn <= 0) {
-    game.pulseIn = CFG.overflow.again * (ground.goal > CFG.ground.max ? CFG.rising.again : 1);
+  if (overflowReady()) {
+    game.pulseIn = CFG.overflow.again;
     game.pulses.push({ out: 0, hit: new Set() });
     ground.glow = 1;
   }
 }
 
+// OVERFLOW waits for two things: a full ground, and its second of rest. The edge shows when it is ready.
+const overflowReady = () => !!game.has.overflow && ground.goal >= groundMax() - 0.01 && game.pulseIn <= 0;
+
 // An explosion around a point. Returns everyone it reached.
 function blastAt(at, kind, radius, damage) {
   game.blasts.push({ x: at.x, y: at.y, life: 1, radius, kind });
   const near = game.enemies.filter(o => o !== at && o.hp > 0 && Math.hypot(o.x - at.x, o.y - at.y) < radius + o.radius);
-  for (const o of near) hurt(o, damage);
+  for (const o of near) hurt(o, damage, at);
   return near;
 }
 
-// BORDERLAND, crowned: a piece of the edge flies at the nearest enemy.
-function throwShard(e) {
-  const c = CFG.crowned.borderland;
-  let to = null, best = c.reach;
-  for (const o of game.enemies) {
-    const d = o.hp > 0 && o !== e ? Math.hypot(o.x - e.x, o.y - e.y) - o.radius : best;
-    if (d < best) { best = d; to = o; }
+// BORDERLAND: pieces of the edge fly at the nearest enemies.
+function throwShards(e) {
+  const c = CFG.borderland, gap = o => Math.hypot(o.x - e.x, o.y - e.y) - o.radius;
+  const near = game.enemies.filter(o => o.hp > 0 && o !== e && gap(o) < c.far).sort((a, b) => gap(a) - gap(b)).slice(0, Math.round(grown('borderland', c.shards)));
+  if (near.length) note('borderland');
+  for (const to of near) {
+    const a = Math.atan2(to.y - e.y, to.x - e.x), v = CFG.gun.speed * 0.6;
+    game.shots.push({ x: e.x, y: e.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.75, hit: [e], damage: e.hpMax * grown('borderland', c.share), shard: true, split: true });
   }
-  if (!to) return;
-  const a = Math.atan2(to.y - e.y, to.x - e.x), v = CFG.gun.speed * 0.8;
-  game.shots.push({ x: e.x, y: e.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.55, hit: [e], damage: e.hpMax * c.share, shard: true, split: true });
-}
-
-// MINEFIELD, crowned: mines wait on the ground until someone steps on them.
-function moveMines(dt) {
-  const c = CFG.crowned.minefield, list = game.mines;
-  if (!list.length) return;
-  for (const m of list) {
-    m.age += dt;
-    if (m.age > c.arm && game.enemies.some(e => e.hp > 0 && Math.hypot(e.x - m.x, e.y - m.y) < e.radius + c.touch)) m.off = true;
-  }
-  game.mines = list.filter(m => !m.off && m.age < c.life);
-  for (const m of list) if (m.off) blastAt(m, 'mine', c.radius, val(CFG.burst.damage, game.has.burst) * CFG.minefield.damage);
 }
 
 // OVERFLOW: a ring runs outward from the edge and hits each enemy it passes once.
 function movePulses(dt) {
   if (!game.has.overflow) return;
-  const o = CFG.overflow, reach = val(o.reach, game.has.overflow), damage = val(o.damage, game.has.overflow);
+  const o = CFG.overflow, reach = val(o.reach, game.has.overflow), damage = power(val(o.damage, game.has.overflow));
   game.pulseIn -= dt;
   for (const w of game.pulses) {
     w.out += reach / o.time * dt;
     for (const e of game.enemies) {
       if (e.hp <= 0 || w.hit.has(e)) continue;
       const past = pastRim(e);
-      if (past > -e.radius - 20 && past - e.radius < w.out) { w.hit.add(e); hurt(e, damage); }
+      if (past > -e.radius - 20 && past - e.radius < w.out) { w.hit.add(e); hurt(e, damage, { x: CX, y: CY }); }
     }
   }
   game.pulses = game.pulses.filter(w => w.out < reach);
@@ -792,33 +788,30 @@ function movePulses(dt) {
 function growRoots(dt) {
   const p = game.player, standing = Math.hypot(p.vx, p.vy) < CFG.roots.still && p.still <= CFG.dry.wait;
   p.stand = standing ? p.stand + dt : 0;
-  // What you see: roots grow while you wait and pull back fast when it ends.
-  // TREMOR: once each time you plant your feet. If it is too soon, it comes a moment later.
+  // TREMOR: the ground shakes as soon as you stand, and again and again while you do.
   p.tremorIn -= dt;
-  if (!standing) p.planted = false;
-  else if (active('tremor') && rooted() && !p.planted && p.tremorIn <= 0) {
-    p.planted = true;
-    p.tremorIn = CFG.tremor.again;
+  if (active('tremor') && rooted() && p.tremorIn <= 0) {
+    p.tremorIn = grown('tremor', CFG.tremor.again);
+    note('tremor');
     shake('tremor');
-    if (crowned('tremor')) p.echo = { x: p.x, y: p.y, in: CFG.crowned.tremor.after };
+    p.echo = { x: p.x, y: p.y, in: CFG.tremor.after };
     for (let i = 0; i < 12; i++) pushRim(i / 12 * TAU, i % 2 ? 330 : -330);
-    game.shake = Math.max(game.shake, 0.5);
+    game.shake = Math.max(game.shake, 0.4);
   }
   if (p.echo && (p.echo.in -= dt) <= 0) {   // the second shake, from the same spot
     shake('echo', p.echo);
     p.echo = null;
-    for (let i = 0; i < 12; i++) pushRim(i / 12 * TAU, i % 2 ? -450 : 450);
-    game.shake = Math.max(game.shake, 0.8);
+    for (let i = 0; i < 12; i++) pushRim(i / 12 * TAU, i % 2 ? -400 : 400);
+    game.shake = Math.max(game.shake, 0.55);
   }
+  // What you see: roots grow while you wait and pull back fast when it ends.
   p.root = standing ? Math.max(p.root - dt * 6, Math.min(1, p.stand / CFG.roots.wait)) : Math.max(0, p.root - dt * 6);
 }
 
 const rooted = () => !!game.has.roots && game.player.stand >= CFG.roots.wait;
 
-const groundMax = () => active('rising') ? CFG.rising.max : CFG.ground.max;
-
 function feedGround(angle, gain = CFG.enemy.normal.gain) {
-  ground.goal = Math.min(groundMax(), ground.goal + gain);
+  ground.goal = Math.max(ground.goal, Math.min(groundMax(), ground.goal + gain));
   ground.glow = 1;
   pushRim(angle, 300);
 }
@@ -857,41 +850,37 @@ function onEdge() {
   return -pastRim(game.player) < CFG.edgeWalk.reach;
 }
 
-// How far LAST STAND has risen: 0 at a normal ground, 1 when it is almost gone.
+// How far LAST STAND has risen: 0 on a full ground, 1 when it is almost gone.
 function lastStand(size) {
-  return Math.min(1, Math.max(0, (CFG.lastStand.from - size) / (CFG.lastStand.from - CFG.ground.gone)));
+  return Math.min(1, Math.max(0, (groundMax() - size) / (groundMax() - CFG.ground.gone)));
 }
 
 // The gun numbers. The game shoots with these and the screens show them.
-function gunStats(has, atEdge, size = CFG.lastStand.from, isRooted = false, fury = false) {
+function gunStats(has, { edge = false, size = groundMax(), standing = false, stats = game.stats } = {}) {
   return {
-    damage: CFG.gun.damage * (has.pierce ? val(CFG.pierce.damage, has.pierce) : 1) * (has.roots && isRooted ? val(CFG.roots.damage, has.roots) : 1),
-    rate: (has.walker && atEdge ? val(CFG.edgeWalk.rate, has.walker) : 1)   // shots per second
-      * (has.last ? 1 + (val(CFG.lastStand.rate, has.last) - 1) * (fury ? 1 : lastStand(size)) : 1) / CFG.gun.delay,
-    targets: (has.twin ? val(CFG.twin.targets, has.twin) : 1) + (isRooted && active('fourWinds', has) ? CFG.fourWinds.targets : 0),
-    range: atEdge && active('longArm', has) ? CFG.longArm.range : CFG.gun.range,
+    damage: stats.damage * (has.pierce ? val(CFG.pierce.damage, has.pierce) : 1) * (has.roots && standing ? val(CFG.roots.damage, has.roots) : 1),
+    rate: stats.rate * (has.walker && edge ? val(CFG.edgeWalk.rate, has.walker) : 1)   // shots per second
+      * (has.last ? 1 + (val(CFG.lastStand.rate, has.last) - 1) * lastStand(size) : 1) / CFG.gun.delay,
+    targets: has.twin ? val(CFG.twin.targets, has.twin) : 1,
+    range: stats.range,
   };
 }
 
-const gunNow = () => gunStats(game.has, onEdge(), ground.goal, rooted(), game.player.fury > 0);
+const gunNow = () => gunStats(game.has, { edge: onEdge(), size: ground.goal, standing: rooted() });
 
 function shoot(dt) {
   const p = game.player, gun = gunNow();
   const gap = e => Math.hypot(e.x - p.x, e.y - p.y) - e.radius;
-  const near = game.enemies.filter(e => e.hp > 0 && gap(e) < gun.range - 20).sort((a, b) => gap(a) - gap(b));
+  const near = game.enemies.filter(e => e.hp > 0 && gap(e) < gun.range - 20).sort((a, b) => gap(a) - gap(b)).slice(0, gun.targets);
   const target = near[0];
+  for (const e of near) e.aimed = 0.08;   // its edge turns pale: this is what you are shooting at
   if (target) p.aim = Math.atan2(target.y - p.y, target.x - p.x);
   p.quick = !!game.has.walker && onEdge();
-  p.fury = Math.max(0, p.fury - dt);
   p.reload -= dt * gun.rate;   // counts in shots
   if (target && p.reload <= 0) {
     p.reload = 1;
-    const long = gun.range > CFG.gun.range, turns = long && crowned('longArm'), life = turns ? CFG.crowned.longArm.life : long ? 0.9 : 0.6;
-    for (const e of near.slice(0, gun.targets)) shootAt(Math.atan2(e.y - p.y, e.x - p.x), { life, damage: gun.damage, hot: rooted(), long, turns });
-    if (rooted() && crowned('fourWinds')) {
-      const c = CFG.crowned.fourWinds;
-      for (let i = 0; i < c.ways; i++) shootAt(p.aim + (i + 0.5) / c.ways * TAU, { life: 0.6, damage: gun.damage * c.share, hot: true, split: true });
-    }
+    const life = 0.6 + (gun.range - CFG.gun.range) / CFG.gun.speed;
+    near.forEach((e, i) => shootAt(Math.atan2(e.y - p.y, e.x - p.x), { life, damage: gun.damage * (i ? CFG.twin.extra : 1), extra: i > 0, hot: rooted() }));
   }
 }
 
@@ -906,47 +895,39 @@ function layFire(dt) {
 }
 
 function burnEnemies(dt) {
-  const slow = active('slowBurn'), stuck = active('stuck'), wild = crowned('wildfire') && CFG.crowned.wildfire;
-  const land = crowned('rising') && ground.size > CFG.ground.max + 4 && CFG.crowned.rising;
+  const stuck = active('stuck'), wild = active('wildfire');
   for (const e of game.enemies) {
     if (e.hp <= 0) continue;
     e.burnIn -= dt;
     e.alight = Math.max(0, e.alight - dt);
     if (e.burnIn <= 0) {
       const inFire = game.fires.some(f => Math.hypot(f.x - e.x, f.y - e.y) < f.radius + e.radius);
-      if (inFire && slow) e.alight = CFG.slowBurn.time;
-      if (inFire && wild) e.jumps = wild.jumps;
+      if (inFire && wild) e.jumps = Math.round(grown('wildfire', CFG.wildfire.jumps));
       if (inFire || e.alight > 0) {
         e.burnIn = CFG.trail.again;
-        if (wild && e.jumps > 0) jumpFire(e, wild);
-        hurt(e, val(CFG.trail.damage, game.has.trail));
+        if (wild && e.jumps > 0) jumpFire(e);
+        hurt(e, power(val(CFG.trail.damage, game.has.trail)));
       } else e.jumps = 0;
-    }
-    e.scorch = Math.max(0, e.scorch - dt);
-    if (land && e.hp > 0 && (e.scorchIn -= dt) <= 0) {   // RISING LAND, crowned: only the land past the old limit burns
-      const d = Math.hypot(e.x - CX, e.y - CY), rim = d - pastRim(e);
-      if (d < rim && d > rim * CFG.ground.max / ground.size) { e.scorchIn = e.scorch = land.again; hurt(e, land.damage); }
     }
     if (game.has.ring && !e.ringed && e.hp > 0 && pastRim(e) < 0) {
       e.ringed = true;
       pushRim(Math.atan2(e.y - CY, e.x - CX), 160);
-      if (slow) e.alight = CFG.slowBurn.time;
-      if (stuck) e.frozen = CFG.stuck.time;
+      if (stuck) { e.frozen = grown('stuck', CFG.stuck.time); note('stuck'); }
       hurt(e, e.hpMax * val(CFG.ring.share, game.has.ring));
     }
   }
 }
 
-// WILDFIRE, crowned: each time an enemy burns, the fire jumps to the nearest one that does not.
-function jumpFire(e, wild) {
-  let to = null, best = wild.reach;
+// WILDFIRE: each time an enemy burns, the fire jumps to the nearest one that does not.
+function jumpFire(e) {
+  let to = null, best = CFG.wildfire.far;
   for (const o of game.enemies) {
     if (o === e || o.hp <= 0 || o.alight > 0) continue;
     const d = Math.hypot(o.x - e.x, o.y - e.y);
     if (d < best) { best = d; to = o; }
   }
   if (!to) return;
-  to.alight = wild.time;
+  to.alight = CFG.wildfire.time;
   to.jumps = --e.jumps;
   to.burnIn = Math.max(to.burnIn, 0.12);
   game.sparks.push({ x: e.x, y: e.y, to, tx: to.x, ty: to.y, life: 1 });
@@ -956,8 +937,9 @@ function moveEnemies(dt) {
   const p = game.player, list = game.enemies, sand = game.has.sand && val(CFG.sand.speed, game.has.sand);
   for (const e of list) {
     const a = Math.atan2(p.y - e.y, p.x - e.x);
-    e.face = a;
+    if (!e.frozen) e.face = a;
     e.flash = Math.max(0, e.flash - dt);
+    e.aimed = Math.max(0, e.aimed - dt);
     e.sunk = !!sand && pastRim(e) < 0;
     e.frozen = Math.max(0, e.frozen - dt);
     const speed = e.frozen > 0 ? 0 : e.speed * (e.sunk ? sand : 1);
@@ -966,47 +948,47 @@ function moveEnemies(dt) {
     const slow = Math.exp(-6 * dt);
     e.kx *= slow; e.ky *= slow;
   }
-  // Keep them from stacking on one spot. Sorted left to right, so each one only looks at
-  // those close to it. That keeps big crowds smooth.
+  // They push each other apart, the small ones more than the big ones. Sorted left to right,
+  // so each one only looks at those close to it. That keeps crowds smooth.
+  const apart = CFG.space.apart, force = Math.min(1, dt * CFG.space.force);
   const row = [...list].sort((a, b) => a.x - b.x), widest = CFG.enemy.heavy.radius;
   for (let i = 0; i < row.length; i++) for (let j = i + 1; j < row.length; j++) {
     const a = row[i], b = row[j], dx = b.x - a.x, dy = b.y - a.y;
-    if (dx > a.radius + widest) break;
-    const reach = a.radius + b.radius;
-    if (dx > reach || dx < -reach || dy > reach || dy < -reach) continue;
+    if (dx > (a.radius + widest) * apart) break;
+    const reach = (a.radius + b.radius) * apart;
+    if (dx > reach || dy > reach || dy < -reach) continue;
     const d = Math.hypot(dx, dy) || 0.01, over = reach - d;
     if (over > 0) {
-      const k = over * 0.5 * Math.min(1, dt * 12) / d;
-      a.x -= dx * k; a.y -= dy * k; b.x += dx * k; b.y += dy * k;
+      const k = over * force / d, ma = a.radius * a.radius, mb = b.radius * b.radius, ka = k * mb / (ma + mb), kb = k * ma / (ma + mb);
+      a.x -= dx * ka; a.y -= dy * ka; b.x += dx * kb; b.y += dy * kb;
     }
   }
 }
 
 function moveShots(dt) {
-  const splits = active('splinter') ? crowned('splinter') ? 2 : 1 : 0, pieces = [], p = game.player;
+  const splits = active('splinter') ? CFG.splinter.times : 0, share = splits && grown('splinter', CFG.splinter.share), pieces = [];
   for (const s of game.shots) {
-    if (s.turns && s.life <= dt) {   // LONG ARM, crowned: it flies back to you and can hit everyone again
-      const a = Math.atan2(p.y - s.y, p.x - s.x);
-      s.turns = false; s.back = true; s.hit = [];
-      s.vx = Math.cos(a) * CFG.gun.speed; s.vy = Math.sin(a) * CFG.gun.speed;
-      s.life = Math.hypot(p.x - s.x, p.y - s.y) / CFG.gun.speed;
-    }
     s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
     for (const e of game.enemies) {
       const reach = e.radius + 6, dx = e.x - s.x;
       if (dx > reach || dx < -reach) continue;
       if (e.hp > 0 && Math.hypot(dx, e.y - s.y) < reach && !s.hit.includes(e)) {
-        e.kx += s.vx * 0.12 * e.push; e.ky += s.vy * 0.12 * e.push;
+        e.kx += s.vx * 0.14 * e.push; e.ky += s.vy * 0.14 * e.push;
+        if (!s.piece) for (let i = 0; i < 3; i++) {   // chips fly back from where it was hit
+          const b = Math.atan2(-s.vy, -s.vx) + (Math.random() - 0.5) * 1.6, v = 160 + Math.random() * 200;
+          game.bits.push({ x: s.x, y: s.y, vx: Math.cos(b) * v, vy: Math.sin(b) * v, size: 4 + Math.random() * 5, turn: b, life: 1, fade: 4.5, color: COLOR.bone });
+        }
         hurt(e, s.damage);
         s.hit.push(e);
-        if (!s.split && (s.piece || 0) < splits) {   // SPLINTER: once per shot. Only a crowned one splits the pieces too
+        if (!s.split && (s.piece || 0) < splits) {   // SPLINTER: once per shot, and the pieces split once more
           s.split = true;
+          if (!s.piece) note('splinter');
           for (const turn of [-CFG.splinter.turn, CFG.splinter.turn]) {
             const b = Math.atan2(s.vy, s.vx) + turn;
-            pieces.push({ x: s.x, y: s.y, vx: Math.cos(b) * CFG.gun.speed, vy: Math.sin(b) * CFG.gun.speed, life: 0.25, hit: s.piece ? [...s.hit] : [e], damage: s.damage * CFG.splinter.share, piece: (s.piece || 0) + 1 });
+            pieces.push({ x: s.x, y: s.y, vx: Math.cos(b) * CFG.splinter.speed, vy: Math.sin(b) * CFG.splinter.speed, life: CFG.splinter.life, hit: s.piece ? [...s.hit] : [e], damage: s.damage * share, piece: (s.piece || 0) + 1 });
           }
         }
-        if (s.piece || s.shard || !(game.has.pierce || s.through)) { s.life = 0; break; }
+        if (s.piece || s.shard || !game.has.pierce) { s.life = 0; break; }
       }
     }
   }
@@ -1020,14 +1002,14 @@ function moveSeeds(dt) {
     const r = rimAt(s.angle);
     const dx = CX + Math.cos(s.angle) * r - s.x, dy = CY + Math.sin(s.angle) * r - s.y;
     const d = Math.hypot(dx, dy), step = s.speed * dt;
-    if (d <= step + 4) { s.done = true; feedGround(s.angle, s.gain); if (s.border) game.flares.push({ angle: s.angle, life: 1 }); }
+    if (d <= step + 4) { s.done = true; feedGround(s.angle, s.gain); if (s.border || s.life) game.flares.push({ angle: s.angle, life: 1, pale: s.life }); }
     else { s.x += dx / d * step; s.y += dy / d * step; }
   }
   game.seeds = game.seeds.filter(s => !s.done);
 }
 
 // A chain of explosions can make hundreds of them in one moment, all over each other. Only an even part of them is kept to look at.
-const MOST = { bits: 500, blasts: 70 }, BIG = ['quake', 'tremor', 'echo'];
+const MOST = { bits: 240, blasts: 24 }, BIG = ['quake', 'tremor', 'echo'];
 const thin = (list, most, keep = () => false) => {
   const step = Math.ceil(list.length / most);
   return step < 2 ? list : list.filter((x, i) => i % step === 0 || keep(x));
@@ -1040,15 +1022,15 @@ function moveBits(dt) {
     b.x += b.vx * dt; b.y += b.vy * dt; b.turn += dt * 2; b.life -= dt * b.fade;
   }
   game.bits = game.bits.filter(b => b.life > 0);
-  for (const b of game.blasts) b.life -= dt * 3.5;
+  for (const b of game.pops) b.life -= dt * 4.5;
+  game.pops = game.pops.filter(b => b.life > 0);
+  for (const b of game.blasts) b.life -= dt * (BIG.includes(b.kind) ? 2.6 : 3.5);
   game.blasts = game.blasts.filter(b => b.life > 0);
   for (const f of game.flares) f.life -= dt * 2.2;
   game.flares = game.flares.filter(f => f.life > 0);
-  for (const s of game.sparks) { s.life -= dt * 4; if (s.to.hp > 0) { s.tx = s.to.x; s.ty = s.to.y; } }
+  for (const s of game.sparks) { s.life -= dt * 3; if (s.to.hp > 0) { s.tx = s.to.x; s.ty = s.to.y; } }
   game.sparks = game.sparks.filter(s => s.life > 0);
 }
-
-const momentTime = m => m.crowned ? CFG.crowned.time : CFG.momentTime;
 
 function update(dt) {
   if (game.state === 'pause') return;
@@ -1080,7 +1062,7 @@ function update(dt) {
 
   game.time += dt;
   game.hint = Math.max(0, game.hint - dt * 1.5);
-  if (game.moments.length && (game.moments[0].time += dt) > momentTime(game.moments[0])) game.moments.shift();
+  if (game.moments.length && (game.moments[0].time += dt) > CFG.momentTime) game.moments.shift();
   game.player.safe = Math.max(0, game.player.safe - dt);
 
   moveEnemies(dt);
@@ -1088,7 +1070,6 @@ function update(dt) {
   growRoots(dt);
   layFire(dt);
   movePulses(dt);
-  moveMines(dt);
   burnEnemies(dt);
   shoot(dt);
   moveShots(dt);
@@ -1117,30 +1098,35 @@ function groundPath(k, ox = CX, oy = CY) {   // k: size, pulled toward one point
   ctx.closePath();
 }
 
+// The red light around the ground. Working it out for every pixel was the slowest thing on screen,
+// so it is painted once, in real screen pixels, and again only when the ground has grown or shrunk a little.
+let light = { image: null, size: -99, scale: 0 };
+function lightPicture() {
+  if (light.scale === view.scale && Math.abs(light.size - ground.size) < 14) return light.image;
+  const size = ground.size, reach = size + 330, image = light.image || document.createElement('canvas'), on = image.getContext('2d');
+  light = { image, size, scale: view.scale };
+  image.width = image.height = 2 * Math.ceil(reach * view.scale);
+  on.translate(image.width / 2, image.width / 2);
+  on.scale(view.scale, view.scale);
+  const fade = on.createRadialGradient(0, 0, size * 0.6, 0, 0, reach);
+  fade.addColorStop(0, 'rgba(190, 30, 38, 1)');
+  fade.addColorStop(1, 'rgba(190, 30, 38, 0)');
+  on.fillStyle = fade;
+  on.fillRect(-reach, -reach, reach * 2, reach * 2);
+  return image;
+}
+
 function drawGround() {
   if (ground.size < 1) return;
-  const reach = ground.size + 330;
-  const light = ctx.createRadialGradient(CX, CY, ground.size * 0.6, CX, CY, reach);
-  light.addColorStop(0, `rgba(190, 30, 38, ${0.30 + ground.glow * 0.12})`);
-  light.addColorStop(1, 'rgba(190, 30, 38, 0)');
-  ctx.fillStyle = light;
-  ctx.fillRect(CX - reach, CY - reach, reach * 2, reach * 2);
+  if (game.state !== 'won') {   // there the ground covers the whole screen
+    ctx.globalAlpha = 0.30 + ground.glow * 0.12;
+    stampAt(lightPicture(), CX, CY);
+    ctx.globalAlpha = 1;
+  }
 
   groundPath(1);
-  const risen = active('rising') && game.state !== 'won' && ground.size > CFG.ground.max + 4;
-  ctx.fillStyle = risen ? COLOR.risen : COLOR.ground;
+  ctx.fillStyle = COLOR.ground;
   ctx.fill();
-  if (risen) {   // RISING LAND: the new land is brighter than the ground inside the old limit
-    groundPath(CFG.ground.max / ground.size);
-    ctx.fillStyle = COLOR.ground;
-    ctx.fill();
-    ctx.strokeStyle = COLOR.fire;
-    ctx.lineWidth = 5;
-    ctx.setLineDash([26, 18]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    groundPath(1);
-  }
   ctx.lineWidth = 5 + ground.glow * 5;
   ctx.strokeStyle = COLOR.rim;
   if (game.has.ring) { ctx.strokeStyle = COLOR.fire; ctx.lineWidth += 7; }
@@ -1156,20 +1142,22 @@ function drawGround() {
   ctx.globalAlpha = 1 - dry * 0.75;   // the soft rings step back, so only cracks read as cracks
   for (const k of [0.82, 0.62, 0.41, 0.2]) { groundPath(k); ctx.stroke(); }
   ctx.globalAlpha = 1;
-  ctx.strokeStyle = COLOR.fire;
-  if (game.state === 'play' && active('secondLife') && ground.goal < CFG.secondLife.under) {   // SECOND LIFE: the tiny ground beats
-    for (const late of [0, 0.5]) {
-      const t = (game.clock * 1.6 + late) % 1;
-      groundPath(1 + 0.55 * t);
-      ctx.globalAlpha = (1 - t) * 0.9;
-      ctx.lineWidth = 9 - t * 6;
+  if (game.state === 'play' && smallGround()) {   // SECOND LIFE: a small ground beats like a heart
+    ctx.strokeStyle = COLOR.bone;
+    for (const late of [0, 0.22]) {
+      const t = (game.clock * 1.1 + 1 - late) % 1;
+      groundPath(1 + 0.6 * t);
+      ctx.globalAlpha = (1 - t) ** 1.5 * 0.9;
+      ctx.lineWidth = 16 - t * 12;
       ctx.stroke();
     }
   }
+  if (game.state === 'play' && game.has.overflow && ground.goal >= groundMax() - 0.01) drawReady();
   ctx.lineCap = 'round';
-  for (const f of game.flares) {   // BORDERLAND: the edge flares where such a kill lands
+  for (const f of game.flares) {   // the edge flares where a BORDERLAND or SECOND LIFE kill lands
     ctx.beginPath();
     for (let i = -6; i <= 6; i++) { const a = f.angle + i * 0.045, d = rimAt(a); ctx.lineTo(CX + Math.cos(a) * d, CY + Math.sin(a) * d); }
+    ctx.strokeStyle = f.pale ? COLOR.bone : COLOR.fire;
     ctx.globalAlpha = f.life;
     ctx.lineWidth = 8 + f.life * 18;
     ctx.stroke();
@@ -1177,7 +1165,39 @@ function drawGround() {
   ctx.globalAlpha = 1;
 }
 
+// OVERFLOW is ready: teeth stand out all around the edge. After a wave they are gone and grow back in a second.
+function drawReady() {
+  const k = Math.min(1, Math.max(0, 1 - game.pulseIn / CFG.overflow.again)), full = k >= 1, teeth = 30;
+  const tall = full ? 30 + 5 * Math.sin(game.clock * 7) : 20 * k;
+  ctx.beginPath();
+  for (let i = 0; i < teeth; i++) {
+    const a = i / teeth * TAU + game.clock * 0.12, r = rimAt(a) + 7, w = 15 / r;
+    ctx.moveTo(CX + Math.cos(a - w) * r, CY + Math.sin(a - w) * r);
+    ctx.lineTo(CX + Math.cos(a) * (r + tall), CY + Math.sin(a) * (r + tall));
+    ctx.lineTo(CX + Math.cos(a + w) * r, CY + Math.sin(a + w) * r);
+    ctx.closePath();
+  }
+  ctx.fillStyle = COLOR.fire;
+  ctx.globalAlpha = full ? 1 : 0.35;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
 function drawBits() {
+  for (const b of game.pops) {   // the body of a killed enemy bursts open
+    const t = 1 - b.life, r = CFG.enemy[b.type].radius * (1.1 + t * 1.1);
+    ctx.save();
+    ctx.globalAlpha = b.life;
+    ctx.translate(b.x, b.y);
+    ctx.rotate(b.face);
+    enemyPath(SHAPES[b.type], r);
+    if (t < 0.35) { ctx.fillStyle = COLOR.bone; ctx.fill(); }
+    ctx.lineWidth = 2 + b.life * (b.type === 'heavy' ? 14 : 8);
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = COLOR.bone;
+    ctx.stroke();
+    ctx.restore();
+  }
   for (const b of game.bits) {
     ctx.save();
     ctx.globalAlpha = Math.min(1, b.life * 1.4);
@@ -1259,145 +1279,91 @@ function zigzag(x, y, points, inner, outer) {
 }
 
 function drawFire() {
-  ctx.fillStyle = ctx.strokeStyle = COLOR.fire;
+  // Fire that lies on the ground is dark and low, so you and the enemies stand out on it.
+  ctx.fillStyle = COLOR.ember;
   for (const f of game.fires) {
     const k = f.life / f.full;
-    ctx.beginPath();
     if (f.wild) {   // WILDFIRE: a patch of tall flames
-      ctx.globalAlpha = 0.16 * Math.min(1, k * 3);
-      ctx.arc(f.x, f.y, f.radius, 0, TAU);
-      ctx.fill();
-      ctx.beginPath();
-      for (let i = 0; i < 5; i++) {
-        const a = i * 1.257 + f.x, d = f.radius * (i ? 0.55 : 0);
-        flame(f.x + Math.cos(a) * d, f.y + Math.sin(a) * d * 0.8, f.radius * 0.42 * Math.min(1, k * 2.5) * (1 + 0.25 * Math.sin(game.clock * 14 + i * 2 + f.y)));
-      }
-      ctx.globalAlpha = 0.9;
-    } else {
-      ctx.globalAlpha = 0.25 + k * 0.6;
-      ctx.arc(f.x, f.y, f.radius * (0.25 + k * 0.45) * (1 + 0.15 * Math.sin(game.clock * 18 + f.x)), 0, TAU);
+      ctx.globalAlpha = Math.min(1, k * 2.5);
+      stampAt(wildPicture(Math.round(f.radius), Math.floor(game.clock * 14 + f.x) % FRAMES), f.x, f.y);
+      continue;
     }
+    ctx.beginPath();
+    ctx.globalAlpha = 0.2 + k * 0.5;
+    flame(f.x, f.y, f.radius * (0.35 + k * 0.45) * (1 + 0.12 * Math.sin(game.clock * 18 + f.x)));
     ctx.fill();
   }
+  ctx.fillStyle = ctx.strokeStyle = COLOR.fire;
   ctx.lineJoin = 'round';
   for (const b of game.blasts) {
     const size = b.radius * (1 - b.life * b.life);
     ctx.globalAlpha = b.life;
     ctx.lineWidth = 3 + b.life * 12;
-    if (b.kind === 'tremor' || b.kind === 'echo') {   // two broken rings, like cracked ground. The crowned second shake is pale
-      if (b.kind === 'echo') { ctx.strokeStyle = COLOR.bone; ctx.lineWidth += 6; }
-      for (const k of [1, 0.68]) { zigzag(b.x, b.y, 18, size * k * 0.9, size * k * 1.02); ctx.stroke(); }
-      ctx.strokeStyle = COLOR.fire;
-      continue;
-    }
-    if (b.kind === 'ember') {   // SLOW BURN, crowned: a ball of flames
+    if (b.kind === 'tremor' || b.kind === 'echo') { drawTremor(b, size); continue; }
+    if (b.kind === 'shatter') {   // STUCK: a clay star of splinters flies apart
+      ctx.fillStyle = COLOR.clay;
       ctx.beginPath();
-      for (let i = 0; i < 7; i++) flame(b.x + Math.cos(i * 0.9) * size * 0.7, b.y + Math.sin(i * 0.9) * size * 0.7, 14 + b.life * 26);
+      for (let i = 0; i < 10; i++) {
+        const a = i / 10 * TAU + b.x, w = 0.1 * b.life + 0.02;
+        ctx.moveTo(b.x + Math.cos(a) * size, b.y + Math.sin(a) * size);
+        ctx.lineTo(b.x + Math.cos(a - w) * size * 0.55, b.y + Math.sin(a - w) * size * 0.55);
+        ctx.lineTo(b.x + Math.cos(a + w) * size * 0.55, b.y + Math.sin(a + w) * size * 0.55);
+        ctx.closePath();
+      }
       ctx.fill();
+      ctx.lineWidth = 4;
       ctx.strokeStyle = COLOR.bone;
-      ctx.lineWidth = 2 + b.life * 6;
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, size, 0, TAU);
       ctx.stroke();
-      ctx.strokeStyle = COLOR.fire;
-      continue;
-    }
-    if (b.kind === 'shatter' || b.kind === 'frost') {   // STUCK: clay splinters fly apart
-      ctx.strokeStyle = COLOR.clay;
-      if (b.kind === 'frost') {   // crowned: a pale wave freezes those it reaches
-        ctx.fillStyle = ctx.strokeStyle = COLOR.bone;
-        ctx.globalAlpha = b.life * 0.22;
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, size, 0, TAU);
-        ctx.fill();
-        ctx.fillStyle = COLOR.fire;
-        ctx.globalAlpha = b.life;
-      }
-      ctx.beginPath();
-      for (let i = 0; i < 9; i++) {
-        const a = i / 9 * TAU + b.x;
-        ctx.moveTo(b.x + Math.cos(a) * size * 0.6, b.y + Math.sin(a) * size * 0.6);
-        ctx.lineTo(b.x + Math.cos(a) * size, b.y + Math.sin(a) * size);
-      }
-      ctx.stroke();
-      ctx.strokeStyle = COLOR.fire;
-      continue;
-    }
-    if (b.kind === 'mine') {   // MINEFIELD: a full star instead of a thin ring
-      zigzag(b.x, b.y, 9, size * 0.72, size);
-      ctx.globalAlpha = b.life * 0.25;
-      ctx.fill();
-      ctx.globalAlpha = b.life;
-      ctx.stroke();
+      ctx.fillStyle = ctx.strokeStyle = COLOR.fire;
       continue;
     }
     ctx.beginPath();
     ctx.arc(b.x, b.y, size, 0, TAU);
-    if (b.kind === 'quake') { ctx.globalAlpha = b.life * 0.35; ctx.fill(); ctx.globalAlpha = b.life; ctx.lineWidth = 8 + b.life * 22; }
+    if (b.kind === 'quake') { ctx.globalAlpha = b.life * 0.35; ctx.fill(); ctx.globalAlpha = b.life; }
+    ctx.lineWidth = b.kind === 'quake' ? 8 + b.life * 22 : 2 + b.life * 9;
     ctx.stroke();
   }
-  if (game.sparks.length) {   // WILDFIRE, crowned: a pale arc with a flame at its head
-    ctx.lineCap = 'round';
-    for (const f of game.sparks) {
-      const k = Math.min(1, (1 - f.life) * 2.2), mx = (f.x + f.tx) / 2, my = (f.y + f.ty) / 2 - 50;
-      const at = t => [(1 - t) ** 2 * f.x + 2 * t * (1 - t) * mx + t * t * f.tx, (1 - t) ** 2 * f.y + 2 * t * (1 - t) * my + t * t * f.ty];
-      ctx.globalAlpha = Math.min(1, f.life * 2);
-      ctx.strokeStyle = COLOR.bone;
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      for (let t = 0; t <= 1; t += 0.2) ctx.lineTo(...at(t * k));
-      ctx.stroke();
-      ctx.beginPath();
-      flame(...at(k), 24);
-      ctx.fill();
-    }
-    ctx.strokeStyle = COLOR.fire;
+  ctx.lineCap = 'round';
+  for (const f of game.sparks) {   // WILDFIRE: a big flame leaps from one enemy to the next
+    const k = Math.min(1, (1 - f.life) * 2.2), mx = (f.x + f.tx) / 2, my = (f.y + f.ty) / 2 - 50;
+    const at = t => [(1 - t) ** 2 * f.x + 2 * t * (1 - t) * mx + t * t * f.tx, (1 - t) ** 2 * f.y + 2 * t * (1 - t) * my + t * t * f.ty];
+    ctx.globalAlpha = Math.min(1, f.life * 2);
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    for (let t = 0; t <= 1; t += 0.2) ctx.lineTo(...at(t * k));
+    ctx.stroke();
+    ctx.beginPath();
+    flame(...at(k), 34);
+    ctx.fill();
   }
   for (const w of game.pulses) {   // OVERFLOW: the edge itself runs outward
     const k = w.out / val(CFG.overflow.reach, game.has.overflow);
     groundPath(1 + w.out / Math.max(1, ground.size));
     ctx.globalAlpha = 1 - k * k;
-    ctx.lineWidth = 26 - k * 18;
+    ctx.lineWidth = 34 - k * 22;
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
 }
 
-// RISING LAND, crowned: a belt of flames on the land past the old limit.
-function drawBurningLand() {
-  if (game.state !== 'play' || ground.size <= CFG.ground.max + 4 || !crowned('rising')) return;
-  const inner = CFG.ground.max / ground.size;
-  ctx.fillStyle = COLOR.fire;
-  ctx.globalAlpha = 0.85;
+// TREMOR: the ground breaks open. Long cracks run out from the feet inside a broken ring, the second time pale and wider.
+function drawTremor(b, size) {
+  const pale = b.kind === 'echo';
+  ctx.strokeStyle = pale ? COLOR.bone : COLOR.fire;
+  ctx.lineWidth += pale ? 8 : 4;
+  zigzag(b.x, b.y, 18, size * 0.9, size * 1.02);
+  ctx.stroke();
+  ctx.lineWidth *= 0.7;
   ctx.beginPath();
-  for (let i = 0; i < 44; i++) {
-    const a = i / 44 * TAU, rim = rimAt(a), room = rim * (1 - inner);
-    if (room < 8) continue;
-    const d = rim * inner + room * (i % 2 ? 0.35 : 0.75);
-    flame(CX + Math.cos(a) * d, CY + Math.sin(a) * d, Math.min(26, 8 + room * 0.3) * (1 + 0.2 * Math.sin(game.clock * 11 + i * 2)));
+  for (let i = 0; i < 7; i++) {
+    const a = i / 7 * TAU + (pale ? 0.45 : 0);
+    for (let n = 0; n <= 5; n++) {
+      const r = size * (0.12 + n * 0.15), t = a + (n % 2 ? 0.1 : -0.1);
+      if (n) ctx.lineTo(b.x + Math.cos(t) * r, b.y + Math.sin(t) * r); else ctx.moveTo(b.x + Math.cos(t) * r, b.y + Math.sin(t) * r);
+    }
   }
-  ctx.fill();
-  ctx.globalAlpha = 1;
-}
-
-// MINEFIELD, crowned: small dark mines with a pale rim. The core lights up once they can go off.
-function drawMines() {
-  const c = CFG.crowned.minefield;
-  for (const m of game.mines) {
-    const on = m.age > c.arm, beat = on ? 1 + 0.25 * Math.sin(game.clock * 10 + m.x) : 0.5;
-    ctx.globalAlpha = Math.min(1, (c.life - m.age) * 2);
-    zigzag(m.x, m.y, 8, 13, 20);
-    ctx.fillStyle = COLOR.dark;
-    ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = COLOR.bone;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(m.x, m.y, 6 * beat, 0, TAU);
-    ctx.fillStyle = COLOR.fire;
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
+  ctx.stroke();
+  ctx.strokeStyle = COLOR.fire;
 }
 
 // Normal: arrowhead. Fast: small thin needle. Heavy: big six-sided block.
@@ -1406,39 +1372,46 @@ const SHAPES = {
   fast:   [[2.9, 0], [-1.9, 0.55], [-1.9, -0.55]],
   heavy:  [0, 1, 2, 3, 4, 5].map(i => [Math.cos(i * TAU / 6), Math.sin(i * TAU / 6)]),
 };
+const BLOCK = [0.95, 1.2, 0.9, 1.15, 1, 1.25, 0.9, 1.1, 1].map((k, i) => [Math.cos(i * TAU / 9) * k, Math.sin(i * TAU / 9) * k]);   // the lump of clay around a frozen enemy
 
-function enemyPath(shape, r) {
-  ctx.beginPath();
-  for (const [x, y] of shape) ctx.lineTo(x * r, y * r);
-  ctx.closePath();
+function enemyPath(shape, r, on = ctx) {
+  on.beginPath();
+  for (const [x, y] of shape) on.lineTo(x * r, y * r);
+  on.closePath();
 }
 
-// A crowd of 300 is the most expensive thing on screen. So each look is painted once, in real screen
-// pixels, and then only copied: 72 directions, and 12 sizes for the core of a heavy.
-const TURNS = 72, CORES = 12;
+// A crowd is the most expensive thing on screen. So each look is painted once, in real screen
+// pixels, and then only copied: 72 directions, and a few sizes for the core.
+const TURNS = 72, CORES = { normal: 4, fast: 3, heavy: 12 };
 
+// look: '' as it is, 'aim' you are shooting at it, 'hit' it was just hurt, 'stuck' and 'stuckhit' inside a lump of clay.
 function enemyPicture(type, look, core, turn) {
   const key = type + look + core + '/' + turn;
   if (sprites[key]) return sprites[key];
-  const image = sprites[key] = document.createElement('canvas'), on = image.getContext('2d'), r = CFG.enemy[type].radius;
-  const path = k => {
-    on.beginPath();
-    for (const [x, y] of SHAPES[type]) on.lineTo(x * k, y * k);
-    on.closePath();
-  };
-  image.width = image.height = 2 * Math.ceil((r * (type === 'fast' ? 2.9 : 1.5) + 12) * view.scale);
+  const image = sprites[key] = document.createElement('canvas'), on = image.getContext('2d');
+  const hit = look.endsWith('hit'), stuck = look.startsWith('stuck'), r = CFG.enemy[type].radius * (hit && !stuck ? 1.18 : 1), block = r * 1.35 + 12;
+  image.width = image.height = 2 * Math.ceil((Math.max(r * (type === 'fast' ? 2.9 : 1.5), stuck ? block * 1.25 : 0) + 12) * view.scale);
   on.translate(image.width / 2, image.width / 2);
   on.scale(view.scale, view.scale);
   on.rotate(turn / TURNS * TAU);
-  path(r);
-  on.fillStyle = look === 'hit' || look === 'stuckHit' ? COLOR.bone : look === 'stuck' ? COLOR.clay : COLOR.dark;   // STUCK: dry clay for a moment
-  on.fill();
-  on.lineWidth = type === 'heavy' ? 9 : 4;
   on.lineJoin = 'round';
-  on.strokeStyle = look.startsWith('stuck') ? COLOR.bone : COLOR.rim;
+  if (stuck) {
+    enemyPath(BLOCK, block, on);
+    on.fillStyle = hit ? COLOR.bone : COLOR.clay;
+    on.fill();
+    on.lineWidth = 5;
+    on.strokeStyle = COLOR.bone;
+    on.stroke();
+  }
+  enemyPath(SHAPES[type], stuck ? r * 0.85 : r, on);
+  on.fillStyle = hit && !stuck ? COLOR.bone : COLOR.dark;
+  on.fill();
+  on.lineWidth = type === 'heavy' ? 9 : 5;
+  on.strokeStyle = look === 'aim' ? COLOR.bone : stuck ? COLOR.crack : COLOR.rim;
   on.stroke();
-  if (core) {   // the core shrinks as it weakens
-    path(r * 0.62 * core / CORES);
+  if (core) {   // the red core is the health it has left
+    if (type === 'normal') on.translate(-r * 0.06, 0);
+    enemyPath(SHAPES[type], r * (type === 'heavy' ? 0.62 : 0.6) * core / CORES[type], on);
     on.fillStyle = COLOR.rim;
     on.fill();
   }
@@ -1456,15 +1429,15 @@ function drawEnemy(e) {
   let alpha = Math.min(1, Math.max(0, (CFG.spawnDistance - far) / 260));   // steps out of the dark
   if (game.state === 'over') alpha *= Math.max(0, 1 - game.overTime * 1.6);
   if (alpha <= 0) return;
-  const stuck = e.frozen > 0, look = (stuck ? 'stuck' : '') + (e.flash > 0 ? stuck ? 'Hit' : 'hit' : '');
-  const core = e.type === 'heavy' && !stuck ? Math.ceil(CORES * Math.min(1, Math.max(0, e.hp / e.hpMax))) : 0;
-  const all = e.type === 'heavy' ? TURNS / 6 : TURNS;   // a hexagon looks the same after a sixth of a turn
+  const stuck = e.frozen > 0, look = (stuck ? 'stuck' : '') + (e.flash > 0 ? 'hit' : !stuck && e.aimed > 0 ? 'aim' : '');
+  const core = stuck ? 0 : Math.ceil(CORES[e.type] * Math.min(1, Math.max(0, e.hp / e.hpMax)));
+  const all = e.type === 'heavy' && !stuck ? TURNS / 6 : TURNS;   // a hexagon looks the same after a sixth of a turn
   ctx.globalAlpha = alpha;
   stampAt(enemyPicture(e.type, look, core, ((Math.round(e.face / TAU * TURNS) % all) + all) % all), e.x, e.y);
   ctx.globalAlpha = 1;
 }
 
-// What your upgrades do to enemies: ripples (QUICKSAND) and flames (SLOW BURN). Each picture is
+// What your upgrades do to enemies: ripples (QUICKSAND) and flames (WILDFIRE). Each picture is
 // painted once, in real screen pixels, and then only copied. That keeps a crowd of hundreds smooth.
 const FRAMES = 8;
 let sprites = {}, spritesFor = 0;   // painted for this view.scale
@@ -1494,48 +1467,71 @@ function sprite(kind, type, frame) {
   return image;
 }
 
+function wildPicture(radius, frame) {
+  const key = 'wild' + radius + '/' + frame;
+  if (sprites[key]) return sprites[key];
+  const image = sprites[key] = document.createElement('canvas'), on = image.getContext('2d'), t = frame / FRAMES * TAU;
+  image.width = image.height = 2 * Math.ceil(radius * 1.1 * view.scale);
+  on.translate(image.width / 2, image.width / 2);
+  on.scale(view.scale, view.scale);
+  on.fillStyle = COLOR.ember;
+  on.globalAlpha = 0.3;
+  on.beginPath();
+  on.arc(0, 0, radius, 0, TAU);
+  on.fill();
+  on.globalAlpha = 1;
+  on.beginPath();
+  for (let i = 0; i < 5; i++) {
+    const a = i * 1.257 + 0.4, d = radius * (i ? 0.55 : 0);
+    flame(Math.cos(a) * d, Math.sin(a) * d * 0.8, radius * 0.42 * (1 + 0.25 * Math.sin(t + i * 2)), 0.12 * Math.sin(t + i), on);
+  }
+  on.fill();
+  return image;
+}
+
 function drawOnEnemies() {
   const stamp = (kind, e, speed) => stampAt(sprite(kind, e.type, Math.floor(game.clock * speed + e.speed) % FRAMES), e.x, e.y);
   const seen = game.enemies.filter(e => Math.hypot(e.x - CX, e.y - CY) < CFG.spawnDistance - 130);
-  for (const e of seen) if (e.sunk) stamp('ripples', e, 8);
-  for (const e of seen) if (e.alight > 0 || e.scorch > 0) stamp('flames', e, 20);
+  for (const e of seen) if (e.sunk && !e.frozen) stamp('ripples', e, 8);
+  for (const e of seen) if (e.alight > 0) stamp('flames', e, 20);
 }
 
 function drawShots() {
   ctx.lineCap = 'round';
-  // DEEP ROOTS: bigger and orange. LONG ARM: long streaks. SPLINTER: small orange pieces.
+  // Plain shots are pale. DEEP ROOTS makes them bigger and orange.
   const draw = (kind, color, width, tail) => {
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
     ctx.beginPath();
-    for (const s of game.shots) if (kind(s)) { ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - s.vx * tail, s.y - s.vy * tail); }
+    for (const s of game.shots) if (!s.piece && !s.shard && kind(s)) { ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - s.vx * tail, s.y - s.vy * tail); }
     ctx.stroke();
   };
-  draw(s => s.long && !s.piece && !s.back, COLOR.fire, 3, 0.09);
-  draw(s => !s.hot && !s.piece && !s.shard && !s.back, COLOR.bone, 6, 0.014);
-  draw(s => s.hot && !s.back, COLOR.fire, 11, 0.014);
-  draw(s => s.through, COLOR.bone, 5, 0.02);   // FURY, crowned: a pale core
-  draw(s => s.piece === 1, COLOR.fire, 6, 0.032);
-  // Crowned: SPLINTER's second pieces are pale, LONG ARM's returning shots thick and pale, BORDERLAND's shards red.
-  draw(s => s.piece > 1, COLOR.bone, 5, 0.03);
-  draw(s => s.back, COLOR.fire, 16, 0.05);
-  draw(s => s.back, COLOR.bone, 7, 0.05);
-  for (const s of game.shots) {
-    if (!s.shard) continue;
-    ctx.save();
-    ctx.translate(s.x, s.y);
-    ctx.rotate(Math.atan2(s.vy, s.vx));
-    enemyPath([[1.5, 0], [-0.6, 0.75], [-1.7, 0.1], [-0.7, -0.7]], 17);
-    ctx.fillStyle = COLOR.ground;
+  draw(s => !s.hot, COLOR.bone, 8, 0.022);
+  draw(s => s.hot, COLOR.fire, 15, 0.022);
+  // SPLINTER: sharp orange blades. BORDERLAND: big red pieces of the edge.
+  const blades = (kind, shape, r, fill, edge, line) => {
+    ctx.beginPath();
+    for (const s of game.shots) {
+      if (!kind(s)) continue;
+      const v = Math.hypot(s.vx, s.vy), c = s.vx / v * r, n = s.vy / v * r;
+      shape.forEach(([x, y], i) => { const px = s.x + x * c - y * n, py = s.y + x * n + y * c; if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
+      ctx.closePath();
+    }
+    ctx.fillStyle = fill;
     ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = COLOR.bone;
+    if (!line) return;
+    ctx.lineWidth = line;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = edge;
     ctx.stroke();
-    ctx.restore();
-  }
+  };
+  const blade = [[1, 0], [-1.5, 0.42], [-0.9, 0], [-1.5, -0.42]];
+  blades(s => s.piece === 1, blade, 36, COLOR.fire, COLOR.dark, 3);
+  blades(s => s.piece > 1, blade, 26, COLOR.fire, COLOR.dark, 3);
+  blades(s => s.shard, [[1.5, 0], [-0.6, 0.75], [-1.7, 0.1], [-0.7, -0.7]], 28, COLOR.rim, COLOR.bone, 6);
 }
 
-// Six forked roots around the feet. They reach full length when the double damage starts.
+// Six forked roots around the feet. They reach full length when the extra damage starts.
 function drawRoots() {
   const p = game.player, k = p.root;
   if (!game.has.roots || k <= 0) return;
@@ -1556,17 +1552,6 @@ function drawRoots() {
     ctx.lineTo(...at(long * 0.92, -0.26));
   }
   ctx.stroke();
-  if (full && active('fourWinds')) {   // FOUR WINDS: four curved blades turn around you, eight pale ones when crowned
-    const blades = crowned('fourWinds') ? 8 : 4;
-    if (blades > 4) ctx.strokeStyle = COLOR.bone;
-    ctx.lineWidth = 7;
-    ctx.beginPath();
-    for (let i = 0; i < blades; i++) for (let n = 0; n <= 8; n++) {
-      const a = i / blades * TAU + game.clock * 2.6 + n * 0.12, d = 84 + n * 6;
-      if (n) ctx.lineTo(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d); else ctx.moveTo(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d);
-    }
-    ctx.stroke();
-  }
   ctx.globalAlpha = 1;
 }
 
@@ -1574,19 +1559,24 @@ function drawSeeds() {
   const big = game.has.harvest ? 2 + game.has.harvest * 2 : 0;   // HARVEST: fatter drops in an orange ring
   ctx.lineCap = 'round';
   for (const s of game.seeds) {
-    const r = 9 + big + (s.life ? 7 : 0);
-    if (s.border) {   // BORDERLAND: a burning tail
-      const a = Math.atan2(CY + Math.sin(s.angle) * rimAt(s.angle) - s.y, CX + Math.cos(s.angle) * rimAt(s.angle) - s.x);
+    const r = 9 + big;
+    const a = Math.atan2(CY + Math.sin(s.angle) * rimAt(s.angle) - s.y, CX + Math.cos(s.angle) * rimAt(s.angle) - s.x);
+    if (s.border || s.life) {   // BORDERLAND: a burning tail. SECOND LIFE: a red one
       ctx.beginPath();
       ctx.moveTo(s.x, s.y);
       ctx.lineTo(s.x - Math.cos(a) * 60, s.y - Math.sin(a) * 60);
-      ctx.lineWidth = r * 1.3;
-      ctx.strokeStyle = COLOR.fire;
+      ctx.lineWidth = s.life ? 12 : r * 1.3;
+      ctx.strokeStyle = s.life ? COLOR.rim : COLOR.fire;
       ctx.stroke();
+    }
+    if (s.life) {   // a heart, so it never looks like you
+      const heart = { alpha: 1, color: COLOR.bone };
+      drawPair('secondLife', s.x, s.y, 24, heart, heart, 0);
+      continue;
     }
     ctx.beginPath();
     ctx.arc(s.x, s.y, r, 0, TAU);
-    ctx.fillStyle = s.life ? COLOR.bone : COLOR.rim;   // SECOND LIFE: pale drops
+    ctx.fillStyle = COLOR.rim;
     ctx.fill();
     if (big) { ctx.lineWidth = 4; ctx.strokeStyle = COLOR.fire; ctx.stroke(); }
   }
@@ -1595,40 +1585,33 @@ function drawSeeds() {
 function drawPlayer() {
   const p = game.player, r = CFG.player.radius * p.size;
   if (r <= 0) return;
+  // A dark disc behind you: nothing you own or fight can swallow you.
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r + 9 * p.size, 0, TAU);
+  ctx.fillStyle = COLOR.dark;
+  ctx.fill();
   // Blink while safe after a hit.
   ctx.globalAlpha = p.safe > 0 && game.state !== 'over' && Math.floor(p.safe * 12) % 2 ? 0.35 : 1;
   ctx.beginPath();
-  ctx.arc(p.x, p.y, r, 0, TAU);
-  if (game.cracks.length) { ctx.lineWidth = 6; ctx.strokeStyle = COLOR.crack; ctx.stroke(); }   // stands out on pale clay
-  const fury = game.state === 'play' ? p.fury / CFG.fury.time : 0;
-  ctx.fillStyle = fury > 0 ? COLOR.fire : COLOR.bone;
+  ctx.arc(p.x, p.y, r + 1, 0, TAU);
+  ctx.fillStyle = COLOR.bone;
   ctx.fill();
-  if (fury > 0) {   // FURY: you burn, and a thick ring runs out with the time
-    ctx.save();
-    ctx.globalAlpha = 1;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, r + 52, -Math.PI / 2, -Math.PI / 2 + TAU * fury);
-    ctx.lineWidth = 9;
-    ctx.strokeStyle = COLOR.fire;
-    ctx.stroke();
-    ctx.restore();
-  }
   ctx.beginPath();
   ctx.arc(p.x + Math.cos(p.aim) * r * 0.42, p.y + Math.sin(p.aim) * r * 0.42, r * 0.34, 0, TAU);
   ctx.fillStyle = COLOR.dark;
   ctx.fill();
   if (p.quick && game.state === 'play') {
     ctx.beginPath();
-    ctx.arc(p.x, p.y, r + 9, 0, TAU);
-    ctx.lineWidth = 5;
+    ctx.arc(p.x, p.y, r + 13, 0, TAU);
+    ctx.lineWidth = 6;
     ctx.strokeStyle = COLOR.fire;
     ctx.stroke();
   }
-  const last = game.has.last ? (fury > 0 ? 1 : lastStand(ground.goal)) : 0;
+  const last = game.has.last ? lastStand(ground.goal) : 0;
   if (last > 0 && game.state === 'play') {   // LAST STAND: spikes grow as the ground shrinks
     ctx.beginPath();
     for (let i = 0; i < 12; i++) {
-      const a = i / 12 * TAU + game.clock * (1 + last * 3), from = r + 17, to = from + 5 + last * 20;
+      const a = i / 12 * TAU + game.clock * (1 + last * 3), from = r + 20, to = from + 5 + last * 20;
       ctx.moveTo(p.x + Math.cos(a) * from, p.y + Math.sin(a) * from);
       ctx.lineTo(p.x + Math.cos(a) * to, p.y + Math.sin(a) * to);
     }
@@ -1653,141 +1636,192 @@ function text(str, y, size, alpha, color, x = CX, align = 'center', outline = 0)
   ctx.globalAlpha = 1;
 }
 
-// One small mark per upgrade, drawn inside a circle of radius 1.
-const MARKS = {
-  twin:   c => { for (const y of [-0.45, 0.45]) { c.moveTo(-0.8, y); c.lineTo(0.8, y); } },
-  pierce: c => { c.moveTo(-1, 0); c.lineTo(1, 0); c.moveTo(0.55, -0.45); c.lineTo(1, 0); c.lineTo(0.55, 0.45); c.moveTo(0.2, 0); c.arc(-0.25, 0, 0.45, 0, TAU); },
-  trail:  c => { for (const [x, r] of [[-0.8, 0.08], [-0.2, 0.2], [0.6, 0.36]]) { c.moveTo(x + r, 0); c.arc(x, 0, r, 0, TAU); } },
-  ring:   c => { c.arc(0, 0, 0.85, 0, TAU); },
-  walker: c => { c.arc(-0.7, 0, 1.35, -0.75, 0.75); c.moveTo(0.18, 0); c.arc(-0.1, 0, 0.28, 0, TAU); },
-  burst:  c => { for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; c.moveTo(Math.cos(a) * 0.4, Math.sin(a) * 0.4); c.lineTo(Math.cos(a) * 0.95, Math.sin(a) * 0.95); } },
-  overflow: c => { c.arc(0, 0, 0.35, 0, TAU); for (let i = 0; i < 4; i++) { const a = i / 4 * TAU; c.moveTo(Math.cos(a + 0.3) * 0.95, Math.sin(a + 0.3) * 0.95); c.arc(0, 0, 0.95, a + 0.3, a + 1.27); } },
-  last:   c => { for (const x of [-0.7, 0, 0.7]) { c.moveTo(x - 0.3, 0.1 - (x ? 0 : 0.3)); c.lineTo(x, -0.45 - (x ? 0 : 0.4)); c.lineTo(x + 0.3, 0.1 - (x ? 0 : 0.3)); } c.moveTo(-0.45, 0.75); c.lineTo(0.45, 0.75); },
-  quake:  c => { c.moveTo(-1, 0); c.lineTo(-0.6, 0); c.lineTo(-0.3, -0.75); c.lineTo(0.1, 0.75); c.lineTo(0.4, -0.3); c.lineTo(0.6, 0); c.lineTo(1, 0); },
-  roots:  c => { c.moveTo(0, -0.9); c.lineTo(0, 0.9); c.moveTo(0, -0.3); c.lineTo(-0.75, 0.6); c.moveTo(0, -0.3); c.lineTo(0.75, 0.6); },
-  sand:   c => { for (const y of [-0.55, 0, 0.55]) { c.moveTo(-0.9, y); c.bezierCurveTo(-0.45, y - 0.5, -0.45, y + 0.5, 0, y); c.bezierCurveTo(0.45, y - 0.5, 0.45, y + 0.5, 0.9, y); } },
-  harvest: c => { c.moveTo(0, -0.95); c.bezierCurveTo(0.25, -0.4, 0.7, -0.05, 0.7, 0.3); c.arc(0, 0.3, 0.7, 0, Math.PI); c.bezierCurveTo(-0.7, -0.05, -0.25, -0.4, 0, -0.95); },
+// The marks. Each combo is one whole shape inside a circle of radius 1, cut in two: the left half is one
+// upgrade, the right half its partner. The outline and the cut are different in every pair, so only the
+// right two halves fit. Holes are cut by drawing them inside the shape (even-odd).
+const lines = (c, ...points) => { points.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); };
+const hole = (c, x, y, r) => { c.moveTo(x + r, y); c.arc(x, y, r, 0, TAU); c.closePath(); };
+const bar = (c, x1, y1, x2, y2, w) => { const d = Math.hypot(x2 - x1, y2 - y1), nx = -(y2 - y1) / d * w / 2, ny = (x2 - x1) / d * w / 2; lines(c, [x1 + nx, y1 + ny], [x2 + nx, y2 + ny], [x2 - nx, y2 - ny], [x1 - nx, y1 - ny]); };
+const CUTS = {
+  tremor:   [[0.08, -1], [-0.3, -0.42], [0.26, -0.1], [-0.26, 0.4], [0.08, 1]],   // a crack
+  splinter: [[0, -0.86], [0, -0.68], [0.3, -0.42], [0, -0.16], [0, 0.16], [0.3, 0.42], [0, 0.68], [0, 0.86]],
 };
+const along = (c, cut) => cut.forEach(([x, y]) => c.lineTo(x, y));
+const MARKS = {
+  // TREMOR: a disc with a crack through it. Left it splits into roots, right the shock runs outward.
+  roots: c => {
+    c.moveTo(0.08, 1); c.arc(0, 0, 1, Math.PI / 2, Math.PI * 1.5); along(c, CUTS.tremor); c.closePath();
+    lines(c, [0.1, -0.1], [-0.36, -0.09], [-0.74, -0.52], [-0.84, -0.42], [-0.5, -0.02], [-0.98, -0.02], [-0.98, 0.12], [-0.42, 0.1], [-0.66, 0.6], [-0.54, 0.68], [-0.24, 0.1]);
+  },
+  quake: c => {
+    c.moveTo(0.08, -1); c.arc(0, 0, 1, -Math.PI / 2, Math.PI / 2); along(c, CUTS.tremor.slice().reverse()); c.closePath();
+    for (const r of [0.48, 0.76]) { c.moveTo(Math.cos(-0.85) * r, Math.sin(-0.85) * r); c.arc(0, 0, r, -0.85, 0.85); c.arc(0, 0, r - 0.13, 0.85, -0.85, true); c.closePath(); }
+  },
+  // SPLINTER: two bars slot into the head of an arrow.
+  twin: c => { for (const y of [-0.42, 0.42]) lines(c, [-1, y - 0.22], [0, y - 0.22], [0.26, y], [0, y + 0.22], [-1, y + 0.22], [-0.78, y]); },
+  pierce: c => { c.moveTo(1.12, 0); along(c, CUTS.splinter.map(([x, y]) => [x + (x ? 0.06 : 0.02), y])); c.closePath(); },
+  // SECOND LIFE: a heart. Left it is sharp as spikes, right it is a full drop.
+  last: c => {
+    c.moveTo(0, 0.98); lines2(c, [-0.5, 0.52], [-0.62, 0.62], [-0.7, 0.3], [-0.98, 0.3], [-0.88, 0.02], [-1.06, -0.18], [-0.86, -0.34], [-0.88, -0.66], [-0.6, -0.62], [-0.4, -0.88], [-0.2, -0.62], [0, -0.52]);
+    c.lineTo(0, -0.12); c.arc(0, 0.12, 0.24, -Math.PI / 2, Math.PI / 2, false); c.closePath();
+  },
+  harvest: c => {
+    c.moveTo(0, 0.98); c.bezierCurveTo(0.5, 0.55, 1.05, 0.2, 1, -0.3); c.bezierCurveTo(0.96, -0.95, 0.24, -1.02, 0, -0.52);
+    c.lineTo(0, -0.18); c.arc(0, 0.12, 0.3, -Math.PI / 2, Math.PI / 2, false); c.closePath();
+    hole(c, 0.56, -0.38, 0.17);
+  },
+  // BORDERLAND: a ring, the edge of the ground. Left you walk on it, right it runs over.
+  walker: c => {
+    c.moveTo(0, 0.92); c.arc(0, 0, 0.92, Math.PI / 2, Math.PI * 1.5); c.lineTo(0.2, -0.75); c.lineTo(0, -0.58); c.arc(0, 0, 0.58, Math.PI * 1.5, Math.PI / 2, true); c.lineTo(0.2, 0.75); c.closePath();
+    hole(c, -0.16, 0, 0.25);
+  },
+  overflow: c => {
+    c.moveTo(0.06, -0.92); c.arc(0, 0, 0.92, -Math.PI / 2 + 0.07, Math.PI / 2 - 0.07); c.lineTo(0.27, 0.75); c.lineTo(0.06, 0.58); c.arc(0, 0, 0.58, Math.PI / 2 - 0.1, -Math.PI / 2 + 0.1, true); c.lineTo(0.27, -0.75); c.closePath();
+    for (const a of [-0.95, -0.32, 0.32, 0.95]) lines(c, [Math.cos(a - 0.17) * 1, Math.sin(a - 0.17) * 1], [Math.cos(a) * 1.36, Math.sin(a) * 1.36], [Math.cos(a + 0.17) * 1, Math.sin(a + 0.17) * 1]);
+  },
+  // WILDFIRE: one flame. Left it flows, right it bursts.
+  trail: c => {
+    c.moveTo(0.16, -1.1); c.bezierCurveTo(-0.1, -0.55, -0.42, -0.5, -0.46, -0.16); c.bezierCurveTo(-0.62, -0.3, -0.62, -0.5, -0.58, -0.62); c.bezierCurveTo(-1.2, 0, -1.02, 0.95, 0, 0.98);
+    c.bezierCurveTo(-0.42, 0.5, 0.42, 0.25, 0.02, -0.2); c.bezierCurveTo(-0.14, -0.5, 0.1, -0.8, 0.16, -1.1); c.closePath();
+    hole(c, -0.55, 0.36, 0.14);
+  },
+  burst: c => {
+    c.moveTo(0.22, -1.1); lines2(c, [0.38, -0.56], [0.72, -0.78], [0.66, -0.36], [1.08, -0.3], [0.78, 0.04], [1.12, 0.34], [0.76, 0.46], [0.84, 0.88], [0.46, 0.76], [0.06, 0.98]);
+    c.bezierCurveTo(-0.34, 0.5, 0.5, 0.25, 0.1, -0.2); c.bezierCurveTo(-0.06, -0.5, 0.16, -0.8, 0.22, -1.1); c.closePath();
+  },
+  // STUCK: a square block with a square key. Left the sand lies in waves, right a ring of fire holds.
+  sand: c => {
+    lines(c, [-0.95, -0.92], [-0.02, -0.92], [-0.02, -0.32], [0.3, -0.32], [0.3, 0.32], [-0.02, 0.32], [-0.02, 0.92], [-0.95, 0.92]);
+    for (const [y, to] of [[-0.58, -0.16], [0, 0.14], [0.58, -0.16]]) {
+      const wave = n => { const x = -0.82 + (to + 0.82) * n / 10; return [x, y - 0.1 * Math.sin((x + 0.82) * 9)]; }, top = Array.from({ length: 11 }, (_, n) => wave(n));
+      lines(c, ...top.map(([x, v]) => [x, v - 0.075]), ...top.reverse().map(([x, v]) => [x, v + 0.075]));
+    }
+  },
+  ring: c => {
+    lines(c, [0.95, -0.92], [0.02, -0.92], [0.02, -0.38], [0.36, -0.38], [0.36, 0.38], [0.02, 0.38], [0.02, 0.92], [0.95, 0.92], [0.95, 0.6], [0.55, 0.6], [0.55, -0.6], [0.95, -0.6]);
+    c.moveTo(0.86, -0.46); c.quadraticCurveTo(1.16, -0.02, 1.08, 0.2); c.quadraticCurveTo(0.98, 0.5, 0.78, 0.42); c.quadraticCurveTo(0.56, 0.26, 0.72, 0); c.quadraticCurveTo(0.84, -0.16, 0.86, -0.46); c.closePath();
+  },
+  // The stats: whole shapes with no partner.
+  damage: c => { lines(c, [0.95, -0.95], [0.9, -0.38], [-0.2, 0.62], [-0.62, 0.2], [0.38, -0.9]); lines(c, [-0.88, 0.06], [-0.72, -0.1], [0.1, 0.72], [-0.06, 0.88]); lines(c, [-0.62, 0.4], [-0.4, 0.62], [-0.8, 1.02], [-1.02, 0.8]); },
+  rate: c => { for (const x of [-0.95, -0.25, 0.45]) lines(c, [x, -0.7], [x + 0.28, -0.7], [x + 0.68, 0], [x + 0.28, 0.7], [x, 0.7], [x + 0.4, 0]); },
+  range: c => { hole(c, -0.68, 0, 0.27); for (const r of [0.75, 1.18, 1.61]) { const a = 0.62; c.moveTo(-0.68 + Math.cos(-a) * r, Math.sin(-a) * r); c.arc(-0.68, 0, r, -a, a); c.arc(-0.68, 0, r - 0.2, a, -a, true); c.closePath(); } },
+  ground: c => { hole(c, 0, 0, 0.5); for (let i = 0; i < 4; i++) { const a = i / 4 * TAU, q = Math.cos(a), s = Math.sin(a), at = (x, y) => [x * q - y * s, x * s + y * q]; lines(c, at(0.62, -0.34), at(1.05, 0), at(0.62, 0.34)); } },
+};
+function lines2(c, ...points) { for (const [x, y] of points) c.lineTo(x, y); }
 
-// The combos join the upgrades into closed chains. Found once, from COMBOS.
-const CHAINS = (() => {
-  const seen = new Set(), chains = [];
-  for (const start in UPGRADES) {
-    if (seen.has(start)) continue;
-    const chain = [];
-    for (let id = start; id; id = Object.values(COMBOS).filter(c => c.of.includes(id)).map(c => c.of.find(o => o !== id)).find(o => !seen.has(o))) { seen.add(id); chain.push(id); }
-    chains.push(chain);
-  }
-  return chains;
-})();
-
-// Which upgrade sits in which place. The places zigzag, so each one touches the next two:
-// the partners of every combo are always neighbours.
-function seating(has = game.has) {
-  const runs = [];
-  for (const chain of CHAINS) {
-    const own = id => has[id], n = chain.length;
-    if (chain.every(own)) { runs.push(n === 4 ? [chain[0], chain[1], chain[3], chain[2]] : chain); continue; }
-    chain.forEach((id, i) => {   // a run starts after a gap
-      if (!own(id) || own(chain[(i + n - 1) % n])) return;
-      const run = [];
-      for (let k = i; own(chain[k % n]); k++) run.push(chain[k % n]);
-      runs.push(run);
-    });
-  }
-  return runs.sort((a, b) => b.length - a.length).flat();
+// Draws half of a combo's shape. x, y is the middle of the whole shape, apart how far the half is pulled out.
+function drawHalf(id, x, y, r, alpha = 1, color = COLOR.fire, apart = 0) {
+  const side = COMBOS[COMBO_OF[id]].of[0] === id ? -1 : 1;
+  fillMark(id, x + side * apart, y, r, alpha, color);
 }
-const seatAt = i => [i * 42, i % 2 ? 73 : 0];   // every neighbour is 84 away
 
-function drawPlaces(x = 62, y = 60, k = 1, alpha = 1) {   // top left, in play and on the choice screen
-  const sit = seating(), royal = Object.keys(COMBOS).filter(id => crowned(id)), at = id => seatAt(sit.indexOf(id));
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(k, k);
-  for (const id of activeCombos().sort((a, b) => royal.includes(a) - royal.includes(b))) {
-    ctx.globalAlpha = alpha;
-    joint(...at(COMBOS[id].of[0]), ...at(COMBOS[id].of[1]), royal.includes(id) ? 34 : 46, royal.includes(id) ? COLOR.bone : COLOR.joint);
-  }
-  for (let i = 0; i < Math.max(CFG.places, sit.length); i++) {
-    const id = sit[i], [px, py] = seatAt(i), pale = id && royal.some(c => COMBOS[c].of.includes(id));
-    ctx.globalAlpha = alpha * (id ? 1 : 0.45);
-    ctx.beginPath();
-    ctx.arc(px, py, id ? 35 : 31, 0, TAU);
-    if (id) {
-      ctx.fillStyle = pale ? COLOR.bone : activeCombos().some(c => COMBOS[c].of.includes(id)) ? COLOR.joint : COLOR.dark;
-      ctx.fill();
-    } else ctx.setLineDash([9, 8]);
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = id ? (pale ? COLOR.bone : COLOR.joint) : COLOR.bone;
-    ctx.stroke();
-    ctx.setLineDash([]);
-    if (!id) continue;
-    drawMark(id, px, py - 6, 16, alpha, pale ? COLOR.ground : COLOR.fire);
-    pips(game.has[id], px, py + 21, 3.6, 11, alpha, pale ? COLOR.ground : COLOR.bone);
-  }
-  for (const id of royal) {   // a small crown sits where the two meet
-    const [a, b] = COMBOS[id].of.map(at);
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = COLOR.ground;
-    crown((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 8);
-  }
-  ctx.restore();
-}
+// One mark alone, in the middle of x, y.
+const drawMark = (id, x, y, r, alpha = 1, color = COLOR.fire) => fillMark(id, COMBO_OF[id] ? x + (COMBOS[COMBO_OF[id]].of[0] === id ? 0.42 : -0.5) * r : x, y, r, alpha, color);
 
-function drawMark(id, x, y, r, alpha = 1, color = COLOR.fire) {
+function fillMark(id, x, y, r, alpha, color) {
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.translate(x, y);
   ctx.scale(r, r);
   ctx.beginPath();
   MARKS[id](ctx);
-  ctx.lineWidth = 0.22;
-  ctx.lineCap = ctx.lineJoin = 'round';
-  ctx.strokeStyle = color;
-  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.fill('evenodd');
   ctx.restore();
 }
 
-// A thick band behind two marks: they work together.
-function joint(x1, y1, x2, y2, width, color = COLOR.joint) {
-  ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2, y2);
-  ctx.lineCap = 'round';
-  ctx.lineWidth = width;
-  ctx.strokeStyle = color;
-  ctx.stroke();
+// Both halves of a combo, each with its own look. A half that is null is not drawn.
+function drawPair(combo, x, y, r, left, right, apart = r * 0.05) {
+  COMBOS[combo].of.forEach((id, i) => { const look = i ? right : left; if (look) drawHalf(id, x, y, r, look.alpha, look.color, apart); });
+}
+const OWN = { alpha: 1, color: COLOR.fire }, FAINT = { alpha: 0.2, color: COLOR.bone };
+
+// What he owns, one group per combo, in the order he took them.
+const groups = () => [...new Set(Object.keys(game.has).map(id => COMBO_OF[id]))];
+
+// Top left, in play and on the choice screen. One place for every pair: his half is bright, the missing one faint while it can still come.
+function drawPlaces(x = 66, y = 62, k = 1, alpha = 1) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(k, k);
+  let at = 0;
+  for (const id of groups()) {
+    const on = active(id), f = game.fired[id], beat = f && !calmMotion ? Math.max(0, 1 - (game.clock - f.at) * 4) : 0;
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(at, 0, 45, 0, TAU);
+    ctx.fillStyle = on ? COLOR.joint : COLOR.dark;
+    ctx.fill();
+    ctx.lineWidth = 3 + beat * 6;
+    ctx.strokeStyle = on ? COLOR.fire : COLOR.joint;
+    ctx.stroke();
+    const look = up => game.has[up] ? { alpha, color: COLOR.fire } : placesLeft() ? { alpha: alpha * 0.22, color: COLOR.bone } : null;
+    drawPair(id, at, -6, 23 * (1 + beat * 0.25), look(COMBOS[id].of[0]), look(COMBOS[id].of[1]), on ? 0.5 : 2);
+    COMBOS[id].of.forEach((up, i) => { if (game.has[up]) pips(game.has[up], at + (i ? 15 : -15), 27, 2.9, 8, alpha); });
+    at += 102;
+  }
+  at -= 9;
+  for (let i = 0; i < placesLeft(); i++) {
+    ctx.globalAlpha = alpha * 0.4;
+    ctx.beginPath();
+    ctx.arc(at, 0, 24, 0, TAU);
+    ctx.setLineDash([8, 7]);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = COLOR.bone;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    at += 60;
+  }
+  ctx.restore();
 }
 
-// One dot per level, filled as far as the upgrade has come.
-function pips(level, x, y, r, gap, alpha = 1, color = COLOR.bone) {
+// One dot per level. from: what he had before this card, the new ones are orange.
+function pips(level, x, y, r, gap, alpha = 1, from = level) {
   for (let i = 0; i < TOP; i++) {
     ctx.globalAlpha = i < level ? alpha : alpha * 0.28;
-    ctx.fillStyle = color;
+    ctx.fillStyle = i >= from && i < level ? COLOR.fire : COLOR.bone;
     ctx.beginPath();
-    ctx.arc(x + (i - (TOP - 1) / 2) * gap, y, r, 0, TAU);
+    ctx.arc(x + (i - (TOP - 1) / 2) * gap, y, i >= from && i < level ? r * 1.25 : r, 0, TAU);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
 }
 
-// A combo has just switched on: its name, big, under the enemies so it never hides one.
+// A combo has just switched on: its two halves fly together and lock, then its name. Under the enemies, so it never hides one.
+const JOIN = 0.38;   // seconds until the halves meet
 function drawMoment() {
   const m = game.moments[0];
   if (!m || game.state !== 'play') return;
-  if (m.crowned) { drawCrowning(m); return; }
-  const c = COMBOS[m.id], left = CFG.momentTime - m.time, alpha = Math.min(1, m.time * 8, left * 2.5);
-  const pop = calmMotion ? 1 : 1 + 0.35 * Math.max(0, 1 - m.time * 6), y = 330;
-  ctx.globalAlpha = alpha;
-  joint(CX - 44, y - 118, CX + 44, y - 118, 84);
-  c.of.forEach((id, i) => drawMark(id, CX + (i ? 44 : -44), y - 118, 26, alpha));
-  text(c.name, y, 150 * pop, alpha, COLOR.fire, CX, 'center', 16);
-  text(c.line, y + 104, 40, alpha, COLOR.bone, CX, 'center', 10);
+  if (m.saved) { drawRebirth(m); return; }
+  const c = COMBOS[m.id], left = CFG.momentTime - m.time, alpha = Math.min(1, m.time * 8, left * 2.5), y = 300, r = 150;
+  const go = Math.min(1, m.time / JOIN), after = Math.max(0, m.time - JOIN), pop = calmMotion ? 1 : 1 + 0.22 * Math.max(0, 1 - after * 5) * (go >= 1 ? 1 : 0);
+  if (go >= 1 && !calmMotion && after < 0.7) {   // the clap when they meet
+    ctx.strokeStyle = COLOR.fire;
+    for (const late of [0, 0.12]) {
+      const t = (after - late) / 0.55;
+      if (t <= 0 || t >= 1) continue;
+      ctx.globalAlpha = 1 - t;
+      ctx.lineWidth = 26 * (1 - t) + 3;
+      ctx.beginPath();
+      ctx.arc(CX, y, r + t * 620, 0, TAU);
+      ctx.stroke();
+    }
+  }
+  const color = after < 0.12 && go >= 1 ? COLOR.bone : COLOR.fire, apart = calmMotion ? 0 : (1 - go * go) * 560;
+  ctx.globalAlpha = alpha * 0.8 * go;
+  ctx.beginPath();
+  ctx.arc(CX, y, r * 1.5 * pop, 0, TAU);
+  ctx.fillStyle = COLOR.dark;
+  ctx.fill();
+  drawPair(m.id, CX, y, r * pop, { alpha, color }, { alpha, color }, apart);
+  if (go < 1) return;
+  text(c.name, y + 300, 140 * pop, Math.min(alpha, after * 8), COLOR.fire, CX, 'center', 18);
+  text(c.line, y + 396, 42, Math.min(alpha, after * 5), COLOR.bone, CX, 'center', 12);
 }
 
-// A combo has just been crowned: a pale band across the whole screen, a big crown, and rings that run outward.
-function drawCrowning(m) {
-  const c = COMBOS[m.id], left = CFG.crowned.time - m.time, open = Math.min(1, m.time * 5, left * 3), y = 370;
+// SECOND LIFE has just saved you: a pale band across the whole screen, a big heart, and rings that run outward.
+function drawRebirth(m) {
+  const left = CFG.momentTime - m.time, open = Math.min(1, m.time * 5, left * 3), y = 400, h = 210 * open;
   const pop = calmMotion ? 1 : 1 + 0.6 * Math.max(0, 1 - m.time * 4);
   if (!calmMotion) {
     ctx.strokeStyle = COLOR.bone;
@@ -1800,26 +1834,13 @@ function drawCrowning(m) {
       ctx.arc(CX, CY, 60 + t * 1050, 0, TAU);
       ctx.stroke();
     }
-    ctx.fillStyle = COLOR.bone;
-    for (let i = 0; i < 14; i++) {   // small crowns fly out
-      const t = m.time / 1.5, a = i / 14 * TAU + 0.2, d = 260 + 700 * (1 - (1 - Math.min(1, t)) ** 2);
-      if (t >= 1) break;
-      ctx.globalAlpha = 1 - t;
-      crown(CX + Math.cos(a) * d, CY + Math.sin(a) * d * 0.62, 24);
-    }
   }
-  const h = 250 * open;
   ctx.globalAlpha = Math.min(1, open * 1.5);
   ctx.fillStyle = COLOR.bone;
   ctx.fillRect(-W, y - h / 2, W * 3, h);
-  ctx.fillStyle = COLOR.ground;
-  ctx.fillRect(-W, y - h / 2 + 10, W * 3, 6);
-  ctx.fillRect(-W, y + h / 2 - 16, W * 3, 6);
-  ctx.fillStyle = COLOR.bone;
-  crown(CX, y - h / 2 - 48 * pop, 58 * pop);
-  const words = m.saved ? 'YOU LIVE AGAIN' : `${c.name} CROWNED`;
-  text(words, y - 28, fitted(words, 150, W - 160) * pop, open * 3 - 2, COLOR.ground);
-  text(m.saved ? 'SECOND LIFE is used up for this run.' : c.crown, y + 74, 44, open * 3 - 2, COLOR.dark);
+  const look = { alpha: Math.min(1, open * 1.5), color: COLOR.bone };
+  drawPair('secondLife', CX, y - h / 2 - 90 * pop, 100 * pop, look, look, 2);
+  text('YOU LIVE AGAIN', y + 6, 150 * pop, open * 3 - 2, COLOR.ground);
 }
 
 function shade(alpha) {
@@ -1830,40 +1851,93 @@ function shade(alpha) {
 }
 
 const num = n => String(Math.round(n * 10) / 10);
-const STATS = { damage: 'DAMAGE', rate: 'SHOTS PER SECOND', targets: 'TARGETS' };
+const ten = n => String(Math.round(n * 10));   // damage is shown times 10, so it is always a whole number
 
-// The number each upgrade changes, at a level. Gun numbers come from gunStats at the upgrade's best moment.
-const NUMBERS = {
-  twin:     l => ['TARGETS', gunStats({ ...game.has, twin: l }).targets],
-  pierce:   l => ['DAMAGE', num(gunStats({ ...game.has, pierce: l }).damage)],
-  roots:    l => ['DAMAGE', num(gunStats({ ...game.has, roots: l }, false, undefined, true).damage)],
-  walker:   l => ['SHOTS PER SECOND', num(gunStats({ ...game.has, walker: l }, true).rate)],
-  last:     l => ['TOP SHOTS PER SECOND', num(gunStats({ ...game.has, last: l }, false, CFG.ground.gone).rate)],
-  trail:    l => ['FIRE DAMAGE', l ? val(CFG.trail.damage, l) : 0],
-  ring:     l => ['HEALTH LOST', l ? percent(val(CFG.ring.share, l)) : 0],
-  burst:    l => ['BLAST DAMAGE', l ? val(CFG.burst.damage, l) : 0],
-  overflow: l => ['WAVE DAMAGE', l ? val(CFG.overflow.damage, l) : 0],
-  quake:    l => ['QUAKE DAMAGE', l ? val(CFG.quake.damage, l) : 0],
-  sand:     l => ['ENEMY SPEED', percent(l ? val(CFG.sand.speed, l) : 1)],
-  harvest:  l => ['GROWTH PER KILL', percent(l ? val(CFG.harvest.grow, l) : 1)],
+// What each stat looks like on screen.
+const STAT_TEXT = { damage: ten, rate: v => num(v / CFG.gun.delay), range: v => String(Math.round(v)), ground: v => String(Math.round(v)) };
+
+// The one thing each upgrade changes, at a level: what it is called, then its value. A third entry draws it as a small picture.
+const CHANGES = {
+  twin:     l => ['ENEMIES AT ONCE', gunStats({ ...game.has, twin: l }).targets, 'aims'],
+  pierce:   l => ['DAMAGE', ten(gunStats({ ...game.has, pierce: l }).damage)],
+  roots:    l => ['DAMAGE STANDING', ten(gunStats({ ...game.has, roots: l }, { standing: true }).damage)],
+  walker:   l => ['SHOTS A SECOND', num(gunStats({ ...game.has, walker: l }, { edge: true }).rate)],
+  last:     l => ['MOST SHOTS A SECOND', num(gunStats({ ...game.has, last: l }, { size: CFG.ground.gone }).rate)],
+  trail:    l => ['FIRE DAMAGE', l ? ten(power(val(CFG.trail.damage, l))) : 0],
+  ring:     l => ['ENEMY HEALTH LEFT', l ? 1 - val(CFG.ring.share, l) : 1, 'core'],
+  burst:    l => ['EXPLOSION DAMAGE', l ? ten(power(val(CFG.burst.damage, l))) : 0],
+  overflow: l => ['WAVE DAMAGE', l ? ten(power(val(CFG.overflow.damage, l))) : 0],
+  quake:    l => ['SHAKE DAMAGE', l ? ten(power(val(CFG.quake.damage, l))) : 0],
+  sand:     l => ['ENEMY SPEED', `${Math.round((l ? val(CFG.sand.speed, l) : 1) * 100)}%`],
+  harvest:  l => ['GROUND FROM A KILL', l ? val(CFG.harvest.grow, l) : 1, 'drop'],
 };
-function changeLine({ id, from, to }) {
-  const [name, now] = NUMBERS[id](from), next = NUMBERS[id](to)[1];
-  return now ? `${name} ${now} > ${next}` : `${name} ${next}`;
+
+const PICTURES = {
+  aims: (v, x, y, alpha, color) => {   // you, and as many shots as you fire at once
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = ctx.fillStyle = color;
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < v; i++) { const a = (i - (v - 1) / 2) * 0.48; ctx.moveTo(x - 34 + Math.cos(a) * 30, y + Math.sin(a) * 30); ctx.lineTo(x - 34 + Math.cos(a) * 80, y + Math.sin(a) * 80); }
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x - 38, y, 14, 0, TAU);
+    ctx.fill();
+  },
+  core: (v, x, y, alpha) => {   // a heavy, and the health it has left
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x, y);
+    enemyPath(SHAPES.heavy, 37);
+    ctx.fillStyle = COLOR.dark;
+    ctx.fill();
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = COLOR.rim;
+    ctx.stroke();
+    enemyPath(SHAPES.heavy, 27 * v);
+    ctx.fillStyle = COLOR.rim;
+    ctx.fill();
+    ctx.restore();
+  },
+  drop: (v, x, y, alpha) => {   // the drop a kill leaves
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = COLOR.rim;
+    ctx.beginPath();
+    ctx.arc(x, y, 10 * v ** 0.95, 0, TAU);
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = COLOR.bone;
+    ctx.stroke();
+  },
+};
+
+function arrow(x, y, w, alpha, color) {
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (const [a, b] of [[-0.5, -0.09], [0.08, -0.09], [0.08, -0.32], [0.5, 0], [0.08, 0.32], [0.08, 0.09], [-0.5, 0.09]]) ctx.lineTo(x + a * w, y + b * w);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha = 1;
 }
 
-const CARD = { w: 520, h: 590, gap: 46, top: 268 };
-
-// Words split into rows that fit.
-function rowsOf(str, size, width) {
-  const rows = [''];
-  ctx.font = `600 ${size}px ${FONT}`;
-  for (const word of str.split(' ')) {
-    const next = (rows[rows.length - 1] + ' ' + word).trim();
-    if (ctx.measureText(next).width > width) rows.push(word); else rows[rows.length - 1] = next;
+// What a card changes: OLD, an arrow, NEW, and under it what that is.
+function drawChange(card, x, y, show, on) {
+  const now = card.stat ? ['', STAT_TEXT[card.id](card.from)] : CHANGES[card.id](card.from), next = card.stat ? ['', STAT_TEXT[card.id](card.to)] : CHANGES[card.id](card.to);
+  const accent = on ? COLOR.bone : COLOR.fire, side = 140;
+  if (next[2]) {
+    PICTURES[next[2]](now[1], x - side, y, show * 0.75, COLOR.bone);
+    PICTURES[next[2]](next[1], x + side, y, show, accent);
+  } else {
+    text(String(now[1]), y + 3, 60, show * 0.8, COLOR.bone, x - side);
+    text(String(next[1]), y + 3, 82, show, accent, x + side);
   }
-  return rows;
+  arrow(x, y, 78, show, accent);
+  if (next[0] && (card.from || !next[2])) text(next[0], y + 60, 25, show * 0.85, COLOR.bone, x);
 }
+
+const CARD = { w: 520, h: 620, gap: 46, top: 236 };
 
 function fitted(str, size, width) {   // the size that makes it fit on one line
   ctx.font = `600 ${size}px ${FONT}`;
@@ -1877,23 +1951,15 @@ function crown(x, y, r) {
   ctx.fill();
 }
 
-// What a card means for the two combos of its upgrade.
-// crown: it crowns one. new: it completes one. grow: one he has, not crowned yet. want: the partner is missing but can still come.
-function comboNews(card) {
-  const royal = crowns(card), done = completes(card.id), room = placesLeft() - (card.from ? 0 : 1);
-  const rows = Object.keys(COMBOS).filter(c => COMBOS[c].of.includes(card.id)).map(c => {
-    const mate = partner(c, card.id), own = game.has[mate];
-    const kind = royal.includes(c) ? 'crown' : done.includes(c) ? 'new' : own ? 'grow' : room > 0 ? 'want' : '';
-    return { c, mate, kind, more: own ? TOP - card.to + TOP - own : 0 };
-  });
-  const order = ['crown', 'new', 'grow', 'want'];
-  return rows.filter(n => n.kind).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+// What a card shows of its partner: 'joins' (this card completes the combo), 'owned', 'missing' (it can still come) or '' (it cannot any more).
+function partnerNews(card) {
+  if (completes(card.id)) return 'joins';
+  if (game.has[PARTNER[card.id]]) return 'owned';
+  return placesLeft() - (card.from ? 0 : 1) > 0 ? 'missing' : '';
 }
 
-const levels = n => `${n} MORE LEVEL${n > 1 ? 'S' : ''}`;
-
 function drawCard(card, i, show) {
-  const up = UPGRADES[card.id], on = i === game.cursor, news = comboNews(card), kind = RARITY[card.rarity];
+  const on = i === game.cursor, kind = RARITY[card.rarity], news = card.stat ? '' : partnerNews(card);
   const x = CX + (i - (game.offer.length - 1) / 2) * (CARD.w + CARD.gap), l = x - CARD.w / 2, y = CARD.top - (on ? 14 : 0);
   const edge = kind === 'RARE' ? COLOR.rare : kind === 'CROWN' ? COLOR.bone : on ? COLOR.rim : COLOR.line;
   ctx.globalAlpha = show;
@@ -1914,102 +1980,106 @@ function drawCard(card, i, show) {
   ctx.fillStyle = ink;
   if (kind === 'CROWN') for (const side of [-1, 1]) crown(x + side * 105, y + 31, 18);
 
-  drawMark(card.id, x, y + 102, 25, show);
-  text(up.name, y + 170, 56, show, COLOR.bone, x);
-  text(card.from ? `LV ${card.from} > ${card.to}` : `NEW   LV ${card.to}`, y + 224, 36, show, on ? COLOR.bone : COLOR.fire, x);
-  // New: what it does. Owned: he knows that, so only what the level changes.
-  if (card.from) text(changeLine(card), y + 286, fitted(changeLine(card), 32, CARD.w - 40), show, COLOR.bone, x);
-  else rowsOf(up.line(card.to), 31, CARD.w - 44).forEach((row, n) => text(row, y + 276 + n * 38, 31, show, COLOR.bone, x));
-
-  // Below: the combos. A full panel is something this card does now, plain words are something to hope for.
-  let top = y + 352;
-  if (!news.length) text('No combo in this run', top + 90, 28, show * 0.8, COLOR.bone, x);
-  const loud = news.filter(n => n.kind === 'crown' || n.kind === 'new'), wants = news.filter(n => n.kind === 'want');
-  if (!loud.length && news.length) top += 26;
-  for (const n of loud) {
-    const royal = n.kind === 'crown', c = COMBOS[n.c], color = royal ? COLOR.ground : COLOR.dark, w = CARD.w - 28;
+  if (card.stat) {
+    drawMark(card.id, x, y + 200, 88, show, COLOR.bone);
+    text(STATS[card.id], y + 360, 58, show, COLOR.bone, x);
+    drawChange(card, x, y + 470, show, on);
+    if (card.id === 'ground') text('Full again now', y + 570, 31, show, COLOR.bone, x);
+    return;
+  }
+  const up = UPGRADES[card.id], combo = COMBO_OF[card.id], mine = { alpha: show, color: COLOR.fire };
+  if (news === 'joins') {   // both halves joined on a full orange panel, with the name of the combo
     ctx.globalAlpha = show;
-    ctx.fillStyle = royal ? COLOR.bone : COLOR.fire;
-    ctx.fillRect(l + 14, top, w, 108);
-    text(royal ? 'CROWNS YOUR COMBO' : `COMBO WITH YOUR ${UPGRADES[n.mate].name}`, top + 19, 23, show, COLOR.dark, x);
-    text(c.name, top + 52, 42, show, color, x);
-    ctx.font = `600 42px ${FONT}`;
-    const half = ctx.measureText(c.name).width / 2 + 34;
-    ctx.globalAlpha = show;
-    ctx.fillStyle = color;
-    if (royal) for (const side of [-1, 1]) crown(x + side * half, top + 50, 17);
-    const line = royal ? c.crown : c.line;
-    text(line, top + 88, fitted(line, 28, w - 20), show, COLOR.dark, x);
-    top += 116;
-  }
-  for (const n of news.filter(n => n.kind === 'grow')) {
-    text(COMBOS[n.c].name, top + 20, 34, show, on ? COLOR.bone : COLOR.fire, x);
-    text(`crowned in ${levels(n.more)}`.toUpperCase(), top + 54, 24, show * 0.9, COLOR.bone, x);
-    top += 84;
-  }
-  if (wants.length) {
-    text('COMBO WITH', top + 18, 24, show * 0.85, COLOR.bone, x);
-    wants.forEach((n, k) => {
-      const name = UPGRADES[n.mate].name;
-      ctx.font = `600 34px ${FONT}`;
-      const half = (ctx.measureText(name).width + 48) / 2, ty = top + 56 + k * 46;
-      drawMark(n.mate, x - half + 14, ty - 2, 14, show * 0.75, COLOR.bone);
-      text(name, ty, 34, show * 0.9, COLOR.bone, x - half + 48, 'left');
-    });
-  }
+    ctx.fillStyle = COLOR.fire;
+    ctx.fillRect(l + 14, y + 70, CARD.w - 28, 250);
+    const dark = { alpha: show, color: COLOR.dark };
+    drawPair(combo, x, y + 163, 76, dark, dark, 2);
+    text(COMBOS[combo].name, y + 287, 50, show, COLOR.dark, x);
+  } else if (news) {
+    const mate = news === 'owned' ? { alpha: show, color: COLOR.bone } : { alpha: show * 0.2, color: COLOR.bone }, first = COMBOS[combo].of[0] === card.id;
+    drawPair(combo, x, y + 194, 100, first ? mine : mate, first ? mate : mine, news === 'owned' ? 3 : 14);
+  } else drawMark(card.id, x, y + 194, 100, show);
+  text(up.name, y + 360, 56, show, COLOR.bone, x);
+  pips(card.to, x, y + 408, 10, 36, show, card.from);
+  drawChange(card, x, y + 474, show, on);
+  if (!card.from) text(up.line, y + 584, fitted(up.line, 31, CARD.w - 40), show, COLOR.bone, x);
 }
 
 function drawChoice() {
   const show = Math.min(1, game.chooseTime * 5), left = placesLeft();
   shade(show * 0.8);
-  drawPlaces(74, 74, 1.25, show);
-  text('CHOOSE ONE', 100, 72, show, COLOR.bone);
-  const last = left === 1;   // the most important choice of the run
-  const words = last ? 'ONE PLACE LEFT' : left ? `${left} PLACES LEFT` : 'ALL PLACES FULL. RAISE WHAT YOU HAVE.';
-  if (last) {
+  drawPlaces(84, 84, 1.2, show);
+  text('CHOOSE ONE', left > 1 ? 122 : 84, 72, show, COLOR.bone);
+  if (left < 2) {   // the most important choices of the run
     ctx.globalAlpha = show;
-    ctx.fillStyle = COLOR.fire;
-    ctx.fillRect(CX - 210, 157, 420, 58);
+    ctx.fillStyle = left ? COLOR.fire : COLOR.joint;
+    ctx.fillRect(CX - 210, 138, 420, 54);
+    text(left ? 'ONE PLACE LEFT' : 'ALL PLACES FULL', 167, 38, show, left ? COLOR.dark : COLOR.bone);
   }
-  text(words, last ? 188 : 178, last ? 42 : 32, show * (last || !left ? 1 : 0.75), last ? COLOR.dark : COLOR.bone);
   game.offer.forEach((card, i) => drawCard(card, i, show));
-  text(['Press 1 or SPACE', 'Press 1 or 2, or use the arrows and SPACE', 'Press 1, 2 or 3, or use the arrows and SPACE'][game.offer.length - 1], 925, 34, show, COLOR.bone);
+  text(game.offer.length > 2 ? 'Press 1, 2 or 3, or use the arrows and SPACE' : 'Press 1 or 2, or use the arrows and SPACE', 940, 34, show, COLOR.bone);
 }
 
-// The right part of the pause screen: what is not his yet.
-function comboHopes(has = game.has) {
-  const all = Object.keys(COMBOS), own = id => COMBOS[id].of.filter(up => has[up]);
-  return {
-    near: placesLeft() ? all.filter(id => own(id).length === 1).map(id => ({ id, own: own(id)[0], need: partner(id, own(id)[0]) })) : [],
-    crown: all.filter(id => active(id, has) && !crowned(id, has)).map(id => ({ id, need: COMBOS[id].of.filter(up => has[up] < TOP) })),
-  };
-}
+// The right part of the pause screen: combos he has one half of, while the other can still come.
+const nearCombos = () => placesLeft() ? groups().filter(id => !active(id)) : [];
 
 function drawPause() {
   shade(0.93);
-  text('PAUSED', 158, 76, 1, COLOR.bone);
-  text('Press P to continue', 216, 30, 1, COLOR.bone);
-  // The big numbers are the gun at this moment. Below: what it becomes somewhere else.
-  const has = game.has, size = ground.goal, gun = gunNow();
-  const notes = { damage: [], rate: [], targets: [] };
-  if (has.roots) notes.damage.push(rooted() ? 'standing still now' : `${num(gunStats(has, false, size, true).damage)} standing still`);
-  if (has.walker) notes.rate.push(onEdge() ? 'near the edge now' : `${num(gunStats(has, true, size).rate)} near the edge`);
-  if (has.last) notes.rate.push(`up to ${num(gunStats(has, onEdge(), CFG.ground.gone).rate)} on a tiny ground`);
-  if (active('fourWinds')) notes.targets.push(rooted() ? 'standing still now' : `${gunStats(has, false, size, true).targets} standing still`);
+  text('PAUSED', 150, 70, 1, COLOR.bone);
+  text('Press P to continue', 202, 28, 1, COLOR.bone);
+  // The big numbers are the gun with everything that always works. Orange: what it becomes at the right moment.
+  const has = game.has, gun = gunStats(has), values = { ...gun, ground: game.stats.ground }, notes = { damage: [], rate: [], range: [], ground: [] };
+  if (has.roots) notes.damage.push(`${ten(gunStats(has, { standing: true }).damage)} standing still`);
+  if (has.walker) notes.rate.push(`${num(gunStats(has, { edge: true }).rate)} near the edge`);
+  if (has.last) notes.rate.push(`up to ${num(gunStats(has, { size: CFG.ground.gone }).rate)} on a tiny ground`);
   Object.keys(STATS).forEach((k, i) => {
-    const x = CX + (i - 1) * 420;
-    text(num(gun[k]), 290, 72, 1, COLOR.bone, x);
-    text(STATS[k], 340, 27, 1, COLOR.bone, x);
-    notes[k].forEach((note, n) => text(note, 375 + n * 32, 26, 1, COLOR.fire, x));
+    const x = CX + (i - 1.5) * 440;
+    drawMark(k, x - 116, 294, 36, 1, COLOR.bone);
+    text(k === 'rate' ? num(values.rate) : STAT_TEXT[k](values[k]), 280, 64, 1, COLOR.bone, x - 56, 'left');
+    text(STATS[k], 327, 27, 1, COLOR.bone, x - 56, 'left');
+    notes[k].forEach((words, n) => text(words, 364 + n * 30, 25, 1, COLOR.fire, x - 56, 'left'));
   });
 
-  // Left: a solid piece of red ground, all his. Right: an empty dashed frame, not his yet.
-  const L = { x: 40, w: 1216 }, R = { x: 1284, w: 596 }, y0 = 452, h = 600, T = y0 + 46;
+  // Left: a solid piece of red ground, all his. Right: a dashed frame, not his yet.
+  const L = { x: 40, w: 1240 }, R = { x: 1310, w: 570 }, y0 = 430, h = 620, T = y0 + 46;
   ctx.fillStyle = COLOR.line;
   ctx.fillRect(L.x, y0, L.w, h);
   ctx.lineWidth = 6;
   ctx.strokeStyle = COLOR.rim;
   ctx.strokeRect(L.x, y0, L.w, h);
+
+  const owned = groups().flatMap(id => COMBOS[id].of.filter(up => has[up])), on = activeCombos(), ux = L.x + 40, cx = L.x + 710;
+  text('YOU HAVE', T, 44, 1, COLOR.bone, ux, 'left');
+  if (on.length) text('COMBOS', T, 44, 1, COLOR.bone, cx, 'left');
+  for (let i = 0; i < CFG.places; i++) {
+    const id = owned[i], y = T + 82 + i * 102;
+    if (!id) {
+      ctx.globalAlpha = 0.4;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = COLOR.bone;
+      ctx.setLineDash([9, 8]);
+      ctx.beginPath();
+      ctx.arc(ux + 40, y + 14, 32, 0, TAU);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      continue;
+    }
+    drawMark(id, ux + 40, y + 14, 38);
+    text(UPGRADES[id].name, y, 38, 1, COLOR.bone, ux + 108, 'left');
+    pips(has[id], ux + 460, y, 8, 25);
+    text(UPGRADES[id].line, y + 40, 26, 1, COLOR.bone, ux + 108, 'left');
+  }
+  on.forEach((id, i) => {
+    const y = T + 104 + i * 170, c = COMBOS[id];
+    drawPair(id, cx + 48, y + 14, 48, OWN, OWN, 1);
+    text(c.name, y, 42, 1, COLOR.fire, cx + 124, 'left');
+    const line = id === 'secondLife' && game.reborn ? 'Your second life is used up' : c.line;
+    text(line, y + 44, fitted(line, 26, 390), 1, COLOR.bone, cx + 124, 'left');
+  });
+
+  const near = nearCombos(), rx = R.x + 40;
+  if (!near.length) return;   // nothing one card away: no empty frame
   ctx.globalAlpha = 0.5;
   ctx.lineWidth = 3;
   ctx.strokeStyle = COLOR.bone;
@@ -2017,78 +2087,13 @@ function drawPause() {
   ctx.strokeRect(R.x, y0, R.w, h);
   ctx.setLineDash([]);
   ctx.globalAlpha = 1;
-
-  const sit = seating(), on = activeCombos(), ux = L.x + 34, cx = L.x + 680;
-  text('YOU HAVE', T, 44, 1, COLOR.bone, ux, 'left');
-  text(`${sit.length} OF ${CFG.places} PLACES`, T + 2, 26, 0.9, COLOR.bone, ux + 250, 'left');
-  text('YOUR COMBOS', T + 2, 26, 0.9, COLOR.bone, cx, 'left');
-  for (let i = 0; i < Math.max(CFG.places, sit.length); i++) {
-    const id = sit[i], y = T + 74 + i * 97;
-    if (!id) {
-      ctx.globalAlpha = 0.4;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = COLOR.bone;
-      ctx.setLineDash([9, 8]);
-      ctx.beginPath();
-      ctx.arc(ux + 28, y + 16, 27, 0, TAU);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      text('Empty place', y + 17, 28, 0.55, COLOR.bone, ux + 80, 'left');
-      continue;
-    }
-    drawMark(id, ux + 28, y + 16, 24);
-    text(UPGRADES[id].name, y, 36, 1, COLOR.bone, ux + 80, 'left');
-    pips(has[id], ux + 410, y, 7, 22);
-    text(UPGRADES[id].line(has[id]), y + 38, fitted(UPGRADES[id].line(has[id]), 25, cx - ux - 100), 1, COLOR.bone, ux + 80, 'left');
-  }
-  if (!on.length) ['None yet. A combo starts when', 'you have both of its upgrades.'].forEach((row, i) => text(row, T + 74 + i * 36, 27, 0.9, COLOR.bone, cx, 'left'));
-  on.forEach((id, i) => {
-    const y = T + 74 + i * 121, c = COMBOS[id], royal = crowned(id);
-    joint(cx + 26, y + 18, cx + 82, y + 18, 54, royal ? COLOR.bone : COLOR.joint);
-    c.of.forEach((up, n) => drawMark(up, cx + 26 + n * 56, y + 18, 19, 1, royal ? COLOR.ground : COLOR.fire));
-    text(c.name, y, 36, 1, COLOR.fire, cx + 128, 'left');
-    text(c.line, y + 38, fitted(c.line, 25, 392), 1, COLOR.bone, cx + 128, 'left');
-    if (!royal) return;
-    ctx.font = `600 36px ${FONT}`;
-    ctx.fillStyle = COLOR.bone;
-    crown(cx + 160 + ctx.measureText(c.name).width, y - 2, 17);
-    const more = id === 'secondLife' && game.reborn ? 'Your second life is used up.' : c.crown;
-    text(more, y + 70, fitted(more, 25, 392), 1, COLOR.fire, cx + 128, 'left');
+  text('ONE CARD AWAY', T, 40, 1, COLOR.bone, rx, 'left');
+  near.forEach((id, i) => {
+    const y = T + 82 + i * 102, need = COMBOS[id].of.find(up => !has[up]), look = up => up === need ? { alpha: 0.3, color: COLOR.bone } : OWN;
+    drawPair(id, rx + 46, y + 14, 38, look(COMBOS[id].of[0]), look(COMBOS[id].of[1]), 5);
+    text(COMBOS[id].name, y, 34, 0.95, COLOR.bone, rx + 118, 'left');
+    text(`needs ${UPGRADES[need].name}`, y + 38, 26, 1, COLOR.fire, rx + 118, 'left');
   });
-
-  const { near, crown: next } = comboHopes(), rx = R.x + 30, rr = R.x + R.w - 30;
-  let y = T;
-  if (near.length || !sit.length) {
-    text('ONE CARD AWAY', y, 38, 1, COLOR.bone, rx, 'left');
-    text('NOT YOURS YET', y + 2, 22, 0.75, COLOR.bone, rr, 'right');
-    y += 58;
-    if (!sit.length) text('Pick your first upgrade after this wave.', y, 27, 0.9, COLOR.bone, rx, 'left');
-    for (const { id, own, need } of near) {
-      drawMark(own, rx + 14, y, 13);
-      drawMark(need, rx + 54, y, 13, 0.45, COLOR.bone);
-      text(COMBOS[id].name, y, 26, 0.95, COLOR.bone, rx + 80, 'left');
-      text(`needs ${UPGRADES[need].name}`, y, 23, 1, COLOR.fire, rr, 'right');
-      y += 52;
-    }
-    y += 22;
-  }
-  if (next.length) {
-    text('CAN BE CROWNED', y, 34, 1, COLOR.bone, rx, 'left');
-    text('BOTH AT LEVEL 3', y + 2, 22, 0.75, COLOR.bone, rr, 'right');
-    y += 56;
-    const roomy = !near.length;   // with places full there is room to say what the crown brings
-    for (const { id, need } of next) {
-      text(COMBOS[id].name, y, 27, 0.95, COLOR.bone, rx, 'left');
-      if (roomy) { text(COMBOS[id].crown, y + 34, 24, 0.85, COLOR.bone, rx, 'left'); y += 34; }
-      const words = `needs ${need.map(up => UPGRADES[up].name).join(' and ')} at LV 3`;
-      text(words, y + 32, fitted(words, 24, R.w - 60), 1, COLOR.fire, rx, 'left');
-      y += roomy ? 82 : 70;
-    }
-  }
-  if (sit.length && !near.length && !next.length) {
-    text('NOTHING LEFT TO GET', T, 38, 1, COLOR.bone, rx, 'left');
-    text(on.length ? 'All your combos are crowned.' : 'No combo fits your 5 upgrades.', T + 58, 27, 0.9, COLOR.bone, rx, 'left');
-  }
 }
 
 function drawEndings() {
@@ -2114,7 +2119,7 @@ const waveName = () => `WAVE ${game.wave + 1}` + (game.wave < CFG.waves.length ?
 function drawWave() {
   const fresh = Math.max(0, 1 - Math.max(0, game.waveTime - 1.6));   // bright at first, then steps back
   const alpha = 0.55 + fresh * 0.45, w = 300, h = 8, x = CX - w / 2, y = 92;
-  text(waveName(), 56, 44, alpha, COLOR.bone);
+  text(waveName(), 56, 44, alpha, COLOR.bone, CX, 'center', 10);   // the dark border keeps it readable over an enemy
   ctx.fillStyle = COLOR.dark;
   ctx.fillRect(x - 3, y - 3, w + 6, h + 6);
   ctx.fillStyle = COLOR.bone;
@@ -2134,16 +2139,14 @@ function draw() {
   const sx = Math.sin(game.shake * 47) * s, sy = Math.cos(game.shake * 61) * s;
   ctx.setTransform(view.scale, 0, 0, view.scale, view.x + sx * view.scale, view.y + sy * view.scale);
 
+  if (spritesFor !== view.scale) { sprites = {}; spritesFor = view.scale; }
   drawGround();
   drawDry();
-  drawBurningLand();
-  drawMines();
   drawFire();
   drawRoots();
   drawBits();
   drawSeeds();
   drawMoment();
-  if (spritesFor !== view.scale) { sprites = {}; spritesFor = view.scale; }
   for (const e of game.enemies) drawEnemy(e);
   drawOnEnemies();
   drawShots();
