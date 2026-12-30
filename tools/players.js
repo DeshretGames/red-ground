@@ -1,121 +1,113 @@
 // Simulated players. Used by tools/sim.js (fast, node) and tools/test.py (real Chrome).
-// lag: how late they react. 99 never moves. start: upgrades owned from wave 1, a list or { upgrade: level }.
-// first: the upgrades they take first, one or a list. stop: plays wave 1 well, then never moves.
-// on: keeps going after the win. all: starts with every upgrade, at this level.
-// pick: how they choose a card. 'random', or 'builder' who goes for combos and a stronger gun.
-// calm: stands still until something comes this close or the spot is nearly dry, which is how DEEP ROOTS wants to be played.
-// edge: stays this far from the middle, as a share of the ground, and circles there. For EDGE WALKER builds.
-// off: a combo that does nothing in this game, to see what it is worth.
-const CHOOSE = {
-  random: offer => Math.floor(Math.random() * offer.length),
-  builder: offer => {   // finishes combos first, then raises the upgrades in them and the gun. Takes GROUND when hurt. Never wastes the last place
-    const stat = { damage: 0.7, rate: 0.5, range: -0.3, ground: ground.goal < groundMax() * 0.6 ? 2.5 : -0.8 };
-    const score = c => Math.random() + (c.stat ? c.rarity * 1.6 + stat[c.id]
-      : completes(c.id) * 6 + c.rarity * (game.has[PARTNER[c.id]] ? 2 : 1.3) + (c.from ? 0.4 : 0) - (!c.from && placesLeft() === 1 && !completes(c.id) ? 4 : 0));
-    return offer.reduce((best, c, i) => { const s = score(c); return s > best.s ? { s, i } : best; }, { s: -99, i: 0 }).i;
-  },
+// They press the same keys as a person, decide only every lag seconds, and see only what the screen shows:
+// the direction of a crown piece that glints, and clay they have been close to.
+// margin: seconds they keep in hand when they plan a trip. clayFirst: below this ground size they fetch clay before the crown.
+const PLAYERS = {
+  careful: { margin: 3, clayFirst: 250 },                // drags a far piece closer, drops it in time and gets it later
+  greedy:  { margin: 3, clayFirst: 0, greedy: true },    // starts for one more piece as long as the clock is not red, and never drops it
+  home:    { stay: true },                               // never leaves
+  middle:  { margin: 3, clayFirst: 250, still: true },   // careful, but stands in the middle during waves
 };
 
-function simGame({ lag = 0.15, start = [], first = [], stop, on, all, calm, edge, off, pick = 'random', cap = 400000 } = {}) {
-  const kept = off && COMBOS[off].of;
-  if (off) COMBOS[off].of = ['off', 'off'];
-  newGame('play');
-  held.clear();
-  if (Array.isArray(start)) for (const id of start) game.has[id] = 1; else Object.assign(game.has, start);
-  if (all) for (const id in UPGRADES) game.has[id] = all;
-  const wants = [].concat(first), waves = [];
-  let flee = false, think = 0, i = 0, won = false, turn = 1, row = null, hits = 0;
-  while (game.state !== 'over' && i++ < cap) {
-    if (game.state === 'won') { won = true; if (!on) break; pickEnding(0); continue; }
-    if (game.state === 'choose') {
-      if (wants.length) { const id = wants.shift(); game.offer[0] = { id, from: 0, to: 1, rarity: 1 }; pickCard(0); }   // taken even when it was not offered
-      else pickCard(CHOOSE[pick](game.offer));
-      think = 0;
-      continue;
+function makePlayer(kind) {   // keys(): the keys this player wants to hold right now
+  const me = PLAYERS[kind];
+  let spot = 0, drop = false;
+
+  function keys() {
+    drop = false;
+    const p = game.player, to = decide(), dx = to[0] - p.x, dy = to[1] - p.y, d = Math.hypot(dx, dy), out = [];
+    if (d > 26) {   // eight directions only, like a person
+      if (Math.abs(dx) > d * 0.38) out.push(dx > 0 ? 'KeyD' : 'KeyA');
+      if (Math.abs(dy) > d * 0.38) out.push(dy > 0 ? 'KeyS' : 'KeyW');
     }
-    if (stop && game.wave > 0) { lag = 99; held.clear(); }
-    think -= 1 / 60;
-    if (lag < 9 && think <= 0) {
-      think = lag;
-      held.clear();
-      const p = game.player;
-      let fx = 0, fy = 0, near = 1e9;
-      for (const e of game.enemies) {
-        const dx = p.x - e.x, dy = p.y - e.y, d = Math.hypot(dx, dy) || 1, q = 300 + e.radius;
-        near = Math.min(near, d - e.radius);
-        if (d < q) { fx += dx / d * (q - d); fy += dy / d * (q - d); }
-      }
-      if (calm) {   // hold the spot, run once something is close, stop again when it is clear
-        flee = near < (flee ? calm + 70 : calm);
-        if (!flee) { fx = p.still > 5 ? (p.spotX < CX ? 99 : -99) : 0; fy = 0; }
-      }
-      if (edge) {
-        const a = Math.atan2(p.y - CY, p.x - CX), r = rimAt(a) * edge - Math.hypot(p.x - CX, p.y - CY);
-        const side = fx * -Math.sin(a) + fy * Math.cos(a);
-        if (Math.abs(side) > 60) turn = Math.sign(side);
-        fx = fx * 0.5 + Math.cos(a) * r * 2 - Math.sin(a) * turn * 90; fy = fy * 0.5 + Math.sin(a) * r * 2 + Math.cos(a) * turn * 90;
-      } else if (!calm || flee) { fx += (CX - p.x) * 0.35; fy += (CY - p.y) * 0.35; }
-      if (fx > 12) held.add('KeyD');
-      if (fx < -12) held.add('KeyA');
-      if (fy > 12) held.add('KeyS');
-      if (fy < -12) held.add('KeyW');
-    }
-    update(1 / 120);
-    update(1 / 120);
-    row = waves[game.wave] || (waves[game.wave] = { hits: 0, near: 0, looks: 0, most: 0, time: 0, ground: ground.goal, shots: game.tough.hp * CFG.enemy.normal.hp / gunStats(game.has).damage });
-    row.hits += game.hits - hits; hits = game.hits;
-    row.time += 1 / 60;
-    row.looks++;
-    for (const e of game.enemies) if (Math.hypot(e.x - game.player.x, e.y - game.player.y) < 300) row.near++;
-    row.most = Math.max(row.most, game.enemies.length);
+    if (drop) out.push('Space');
+    return out;
   }
-  held.clear();
-  if (off) COMBOS[off].of = kept;
-  return { state: game.state, won, wave: game.wave + 1, time: Math.round(game.time), most: Math.max(...waves.map(w => w.most)), combos: activeCombos().length, has: game.has, stats: game.stats, waves, fired: Object.fromEntries(Object.entries(game.fired).map(([id, f]) => [id, f.n])) };
+
+  function decide() {
+    const p = game.player;
+    if (game.phase === 'wave' && p.home) return me.still ? [0, 0] : defend();
+    if (me.stay) return [0, 0];
+    for (const c of game.items) if (Math.hypot(c.x - p.x, c.y - p.y) < CFG.world.sight - 40) c.seen = true;
+    if (game.phase === 'wave') return [0, 0];
+    return trip();
+  }
+
+  function defend() {   // the side with the most bites now or soon, not too far to run
+    const p = game.player;
+    let best = -1e9;
+    for (let k = 0; k < 16; k++) {
+      const a = k / 16 * TAU, r = rimAt(a) - 45, x = Math.cos(a) * r, y = Math.sin(a) * r;
+      let score = 0;
+      for (const e of game.enemies) {
+        const past = pastRim(e);
+        if (past > CFG.world.homeLight - 40) continue;
+        const gap = Math.hypot(e.x - x, e.y - y) - e.radius;
+        if (gap > CFG.gun.range + past * 0.8) continue;
+        score += e.bite / e.every / (1 + past / e.speed);
+      }
+      score = score / (0.6 + Math.hypot(x - p.x, y - p.y) / CFG.player.speed) + (k === spot ? 0.8 : 0);
+      if (score > best) { best = score; spot = k; }
+    }
+    const a = spot / 16 * TAU, r = rimAt(a) - 45;
+    return best <= 0.81 ? [0, 0] : [Math.cos(a) * r, Math.sin(a) * r];
+  }
+
+  function trip() {
+    const p = game.player, out = CFG.player.out, slow = slowness();
+    const has = game.carried.filter(c => c.kind === 'crown').length, lumps = game.carried.length - has;
+    const needs = i => Math.hypot(i.x - p.x, i.y - p.y) * slow / out + (Math.hypot(i.x, i.y) - ground.goal) * (slow + CFG[i.kind].slow) / out;
+    const fits = i => needs(i) * 1.06 < game.left - me.margin;
+    const back = Math.max(0, Math.hypot(p.x, p.y) - ground.goal) / out;   // seconds to run home with nothing
+    if (has && !me.greedy && back * slow > game.left - me.margin && back * 1.1 + 0.8 > game.left - me.margin) { drop = true; return [0, 0]; }
+    const closer = i => (Math.hypot(i.x - p.x, i.y - p.y) + Math.hypot(i.x, i.y)) / out + 7 < game.left - me.margin;   // time to drag it at least a part of the way
+    const pieces = has ? [] : glints().map(g => g.i).sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y));
+    const crown = me.greedy ? game.left > (p.home ? CFG.warn : 2) && pieces[0] : pieces.find(fits) || pieces.find(closer);
+    const clay = !has && lumps < 4 && game.items.filter(i => i.kind === 'clay' && i.seen).sort((a, b) => needs(a) - needs(b)).find(fits);
+    const wantsClay = ground.goal < CFG.ground.max - 8;
+    if (clay && wantsClay && (ground.goal < me.clayFirst || lumps)) return [clay.x, clay.y];
+    if (crown && !(lumps && ground.goal < me.clayFirst)) return [crown.x, crown.y];
+    if (clay && wantsClay) return [clay.x, clay.y];
+    if (!has && !lumps && wantsClay && game.left > me.margin + 8) {   // look around for clay, in a ring around home
+      const a = Math.atan2(p.y, p.x) + 0.6;
+      return [Math.cos(a) * 760, Math.sin(a) * 760];
+    }
+    return [0, 0];
+  }
+  return { keys };
 }
 
-const STYLES = { good: {}, late: { lag: 0.45 }, calm: { calm: 180 }, edge: { edge: 0.75 } };
-
-// jobs: random, builder (three styles, or random:good), report (what each wave is like), endless (after the win),
-// single (each upgrade at level 3 from the start, random cards after it), single1 (the same at level 1), combos, idle, stop.
-function simJob(job, n, log) {
-  const [name, args] = job.split(':'), [arg, styles = 'good,calm'] = (args || '').split('/'), ids = all => arg ? arg.split(',') : all;
-  const many = o => Array.from({ length: n }, () => simGame(o)), TOPS = CFG.waves.length;
-  const mean = l => Math.round(l.reduce((a, x) => a + x, 0) / (l.length || 1) * 10) / 10;
-  const wins = r => Math.round(r.filter(x => x.won).length / n * 100) + '%';
-  const say = (title, r) => {
-    const count = {}, all = r.map(x => x.wave).sort((a, b) => a - b);
-    for (const w of all) count[w] = (count[w] || 0) + 1;
-    log(title.padEnd(18), `cleared ${TOPS}:`, wins(r).padStart(4), '| ended in wave: middle', all[n >> 1], JSON.stringify(count), '| combos', mean(r.map(x => x.combos)), '| most alive', Math.max(...r.map(x => x.most)), r.some(x => x.state === 'play') ? 'NEVER ENDED' : '');
-  };
-  const report = (title, r) => {   // the average of everyone who played that wave
-    log(title);
-    let before = 0;
-    for (let w = 0; w < Math.max(...r.map(x => x.waves.length)); w++) {
-      const l = r.map(x => x.waves[w]).filter(Boolean), hits = l.reduce((a, x) => a + x.hits, 0) / l.length;
-      log(`  wave ${String(w + 1).padStart(2)}: hits ${hits.toFixed(2)} (${before ? 'x' + (hits / before).toFixed(2) : '-'}) | near ${mean(l.map(x => x.near / x.looks))} | most alive ${mean(l.map(x => x.most))} | ${Math.round(mean(l.map(x => x.time)))} s | shots for a normal ${mean(l.map(x => x.shots))} | ground at start ${Math.round(mean(l.map(x => x.ground)))} | played by ${l.length}, lost here ${r.filter(x => x.wave === w + 1 && x.state === 'over').length}`);
-      before = hits;
+function simGame(kind, { lag = 0.3, cap = 60 * 1500 } = {}) {
+  const player = makePlayer(kind), log = { waves: [], after: [], late: 0, away: 0 };   // away: seconds outside while they attack
+  newGame('play');
+  held.clear();
+  let think = 0, i = 0, phase = 'calm';
+  while (game.state !== 'over' && game.state !== 'won' && i++ < cap) {
+    if (game.phase !== phase) {
+      phase = game.phase;
+      if (phase === 'wave') { log.waves.push(Math.round(ground.goal)); if (!game.player.home) log.late++; } else log.after.push(Math.round(ground.goal));
     }
-  };
-  const each = ids(['good', 'late', 'calm']);
-  if (name === 'random' || name === 'builder') for (const s of each) say(`${name} ${s}`, many({ pick: name, ...STYLES[s] }));
-  if (name === 'endless') for (const pick of ['random', 'builder']) for (const s of each) say(`${pick} ${s}`, many({ on: true, pick, ...STYLES[s] }));
-  // all three styles together, so one odd group of runs does not hide the shape of the curve
-  if (name === 'report') for (const pick of ['random', 'builder']) { const r = each.flatMap(s => { const l = many({ pick, ...STYLES[s] }); say(`${pick} ${s}`, l); return l; }); report('', r); }
-  if (name === 'single' || name === 'single1') for (const id of ids(Object.keys(UPGRADES))) {
-    log(id.padEnd(11), styles.split(',').map(s => { const r = many({ start: { [id]: name === 'single' ? 3 : 1 }, ...STYLES[s] }); return `${s}: ${wins(r)}, wave ${mean(r.map(x => x.wave))}`; }).join(' | '));
+    if (phase === 'wave' && !game.player.home) log.away += 1 / 60;
+    if ((think -= 1 / 60) <= 0) {
+      think = lag * (0.7 + Math.random() * 0.6);
+      const keys = player.keys();
+      held.clear();
+      for (const k of keys) if (k === 'Space') pressSpace(); else held.add(k);
+    }
+    update(1 / 60);
   }
-  // Each combo, both upgrades at level 1 from the start, then random cards. off: the same without the combo. fired: how often it works in a wave.
-  if (name === 'combos') for (const id of ids(Object.keys(COMBOS))) {
-    log(id.padEnd(11), styles.split(',').map(s => {
-      const o = { start: COMBOS[id].of, ...STYLES[s] }, a = many(o), b = many({ ...o, off: id });
-      return `${s}: ${wins(a)}, wave ${mean(a.map(x => x.wave))} (off: ${wins(b)}, ${mean(b.map(x => x.wave))}), works ${mean(a.map(x => (x.fired[id] || 0) / x.wave))} a wave`;
-    }).join(' | '));
+  held.clear();
+  return { won: game.state === 'won', time: game.time, wave: game.wave + 1, found: game.found.filter(Boolean).length, caught: game.caught, ...log };
+}
+
+function simJob(kinds, games, print) {
+  for (const kind of kinds) {
+    const all = Array.from({ length: games }, () => simGame(kind));
+    const mean = f => all.reduce((s, g) => s + f(g), 0) / games, won = all.filter(g => g.won);
+    const times = won.map(g => g.time).sort((a, b) => a - b), end = {}, size = [];   // size: ground at the start of each wave, and what was left after it
+    for (const g of all) if (!g.won) end[g.wave] = (end[g.wave] || 0) + 1;
+    const avg = (list, w) => { const s = all.filter(g => g[list].length > w).map(g => g[list][w]); return s.length > games / 10 ? Math.round(s.reduce((a, b) => a + b) / s.length) : 0; };
+    for (let w = 0; avg('waves', w); w++) size.push(avg('waves', w) + '>' + avg('after', w));
+    print(`${kind.padEnd(8)} wins ${String(Math.round(won.length / games * 100)).padStart(3)}%  win at ${times.length ? clockText(times[times.length >> 1]) : '-'}  pieces ${mean(g => g.found).toFixed(1)}  caught ${mean(g => g.caught).toFixed(1)}  late ${mean(g => g.late).toFixed(1)} times, ${mean(g => g.away / Math.max(1, g.late)).toFixed(1)}s each  lost in wave ${JSON.stringify(end)}  ground before>after each wave ${size.join(' ')}`);
   }
-  if (name === 'idle') {
-    say('idle', many({ lag: 99 }));
-    for (const all of [1, 3]) say(`idle, all 12 at ${all}`, many({ lag: 99, all }));
-    for (const id of ids(Object.keys(COMBOS))) say('idle, ' + id, many({ lag: 99, start: Object.fromEntries(COMBOS[id].of.map(u => [u, 3])) }));
-  }
-  if (name === 'stop') for (const id of ids(Object.keys(UPGRADES))) say('stop, ' + id, many({ first: id, stop: true }));
 }

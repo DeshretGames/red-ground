@@ -2,31 +2,11 @@
 <!--
   Red Ground (working title), by Deshret Games
 
-  v0.7  A run is 10 even waves, then YOU WIN. Fewer enemies at once, they keep apart, and every hit shows.
-        Stat cards (DAMAGE, FIRE RATE, RANGE, GROUND). 6 combos instead of 12, one partner per upgrade: the
-        two marks are halves of one shape. Cards and pause speak in marks. OVERFLOW shows when it is ready.
-        Removed: 6 combos and crowning as a separate step. A combo does its big thing from the start.
-        Skipped on purpose: sound and music (session 8), saving the best wave (backlog).
-  v0.6  A run holds 5 different upgrades. When both upgrades of a combo reach level 3 it is CROWNED and does
-        something new. Cards say in words what they complete, crown or still need. The pause screen has two
-        parts: what you have, and what is one card away.
-        Skipped on purpose: sound and music (session 7), new upgrades, saving the best wave (backlog).
-  v0.5  Upgrades have 3 levels and can come again. Rarity (COMMON, RARE, CROWN) decides how many levels
-        a card gives. QUICKSAND and HARVEST, 12 upgrades in total. 12 combos of two upgrades each.
-        Skipped on purpose: sound and music (session 6), saving the best wave (backlog).
-  v0.4  Endless waves after the win (KEEP GOING), made by a formula. 4 new upgrades, 10 in total:
-        OVERFLOW, LAST STAND, QUAKE, DEEP ROOTS. The game over screen shows the wave reached.
-        Skipped on purpose: sound and music (session 5), saving the best wave (backlog).
-  v0.3.1  Drying waits longer, starts gently and looks like real dry clay (uneven plates, no web).
-  v0.3  Drying is slow and clear: cracks and pale clay warn first, then the edge crumbles.
-        Pause (P or ESC, or losing focus), wave progress bar, owned upgrades and real numbers.
-        Skipped on purpose: sound, new enemies, new upgrades, wave changes.
-  v0.2.1  A crowd no longer kills in one chain of hits: longer safe time, wider and stronger shove.
-  v0.2  5 waves, 3 enemies (normal, fast, heavy), pick 1 of 3 upgrades, win screen.
-        The ground dries if you stay on one spot, so standing still always loses.
-        Skipped on purpose: sound (needs review by ear), story, unlocks, saved progress.
-  v0.1  Movement, living ground, one enemy, game over, restart.
-        Skipped on purpose: waves, more enemies, upgrades (v0.2), sound (needs review by ear).
+  v0.8  A new game on the same code and look. Go out into the dark, carry the 5 pieces of the Red Crown home,
+        and defend the ground when they come to eat it. The gun only works at home. Heavy things slow you down.
+        Removed: cards, upgrades, stats, combos, the ten waves, drying.
+        Skipped on purpose: sound, upgrades, weapon choice, menus, saving. First the core has to be fun without them.
+  v0.1 to v0.7  The old game: one ground you cannot leave, waves and upgrades. Last commit: 0856238.
 -->
 <html lang="en">
 <head>
@@ -46,116 +26,40 @@
 
 // ---------- Settings: every number that changes how the game feels ----------
 const CFG = {
-  ground: { start: 260, max: 360, gone: 45 },
-  player: { radius: 17, speed: 430, accel: 16, safeTime: 1.3 },
-  shove:  { radius: 320, force: 1900 },   // a hit throws the crowd back, so there is a way out
-  gun:    { range: 300, delay: 0.42, speed: 1200, damage: 1 },
-  // loss: ground lost when it touches you. gain: ground won when it dies. push: how far shots shove it.
+  ground: { start: 260, max: 340, gone: 120 },   // the size is your health. Below gone the game is over
+  player: { radius: 17, speed: 430, out: 360, accel: 16, reform: 1.3 },   // out: speed in the dark. reform: seconds to rise again at home after you were caught
+  gun:    { range: 155, delay: 0.17, speed: 1500, damage: 1 },   // range: from you to the skin of an enemy. Too short to reach every side from the middle
+  world:  { radius: 3800, sight: 430, homeLight: 330 },   // the world is a circle, 3 screens in every direction
+
+  calm: 40,        // seconds between two waves
+  warn: 10,        // the last seconds of it, when home calls you
+
+  // slow: your speed is divided by 1 + the slow of everything you carry. grow: what one lump adds to the ground.
+  clay:  { count: 9, near: 480, far: 1250, slow: 0.16, grow: 14, radius: 17 },
+  // far: how far each piece lies from home. The first is close, and each next one is further.
+  crown: { far: [640, 1700, 2500, 3100, 3650], vary: 0.04, slow: 2.5, radius: 34, glint: 1400 },   // glint: how far away a piece still shows its direction. The nearest one always does
+
+  // bite: ground lost with each bite. every: seconds between two bites. push: how far shots shove it.
   enemy: {
-    normal: { radius: 20, speed: 165, hp: 1.5, loss: 60, gain: 4,  push: 1 },
-    fast:   { radius: 13, speed: 300, hp: 0.8, loss: 52, gain: 2,  push: 1 },
-    heavy:  { radius: 42, speed: 95,  hp: 8, loss: 110, gain: 10, push: 0.3 },
+    normal: { radius: 20, speed: 135, hp: 2,  bite: 5,   every: 1,   push: 1 },
+    fast:   { radius: 13, speed: 270, hp: 1,  bite: 2.5, every: 0.7, push: 1 },
+    heavy:  { radius: 42, speed: 80,  hp: 10, bite: 14,  every: 1.4, push: 0.25 },
   },
-  space: { apart: 1.4, force: 40 },   // enemies keep this many times their size between them, so a crowd never becomes one pile
-  spawnDistance: 900,
-  // Each wave sends these enemies over this many seconds. It ends when all are dead.
-  // live: the most that can be alive at once, the rest wait for room. hp and speed: times the enemy's own.
-  // feed: times the ground a kill gives. Later waves send more enemies, so each one feeds you less and a hit still counts.
-  waves: [
-    { seconds: 25, normal: 24,  fast: 0,   heavy: 0,  live: 14, hp: 1,    speed: 1,    feed: 1 },
-    { seconds: 26, normal: 28,  fast: 3,   heavy: 0,  live: 16, hp: 1.02, speed: 1,    feed: 1 },
-    { seconds: 27, normal: 30,  fast: 6,   heavy: 1,  live: 18, hp: 1.04, speed: 1,    feed: 0.9 },
-    { seconds: 28, normal: 35,  fast: 10,  heavy: 2,  live: 20, hp: 1.09, speed: 1,    feed: 0.8 },
-    { seconds: 29, normal: 43,  fast: 15,  heavy: 3,  live: 23, hp: 1.17, speed: 1.02, feed: 0.68 },
-    { seconds: 30, normal: 53,  fast: 23,  heavy: 6,  live: 26, hp: 1.3,  speed: 1.04, feed: 0.54 },
-    { seconds: 31, normal: 68,  fast: 35,  heavy: 9,  live: 30, hp: 1.6,  speed: 1.06, feed: 0.42 },
-    { seconds: 31, normal: 88,  fast: 53,  heavy: 15, live: 33, hp: 2.15, speed: 1.09, feed: 0.3 },
-    { seconds: 31, normal: 117, fast: 80,  heavy: 24, live: 37, hp: 3.05, speed: 1.12, feed: 0.18 },
-    { seconds: 31, normal: 152, fast: 114, heavy: 36, live: 40, hp: 4.1,  speed: 1.15, feed: 0.1 },
-  ],
-  // KEEP GOING: wave 10 again, and for every wave after it this much more. Health never stops growing. Speed ends the runs that health cannot.
-  endless: { more: 0.04, moreMax: 0.6, live: 1, liveMax: 60, speed: 0.03, speedMax: 0.9, hp: 1.25 },
-  waveEndPause: 0.6,
-  // Stay on one spot while enemies are near and the ground dries under you.
-  // show: cracks start. wait: they reach the edge and the loss starts. heal: seconds to close.
-  // rest: with no enemy within danger the timer starts again, but only this many seconds on one spot.
-  // The loss (ground per second) starts at lossFrom and grows evenly to loss over ramp seconds.
-  dry: { spot: 70, show: 2, wait: 6, lossFrom: 4, loss: 20, ramp: 6, danger: 520, heal: 0.8, rest: 12 },
-  pickLock: 0.35,   // the choice ignores keys this long, so a held key cannot pick by mistake
-  winLock: 0.8,     // the same for the win screen, a little longer because the fight has just ended
-
-  places: 5,        // different upgrades in one run. Once all are taken, cards only raise what you own
-
-  // Stat cards take no place and can come again and again. [a, b, c]: what a COMMON, RARE and CROWN card adds.
-  // DAMAGE makes everything you do stronger, not only the gun. FIRE RATE is a share of the starting rate.
-  // GROUND raises the most ground you can have, and fills it.
-  stats: { damage: [0.5, 1, 1.5], rate: [0.3, 0.6, 1], range: [50, 90, 140], ground: [40, 70, 100] },
-  limit: { range: 540, ground: 460 },   // more would leave the screen. A stat at its limit is no longer offered
-
-  // Upgrades. [a, b, c] is the value at level 1, 2 and 3.
-  twin:     { targets: [2, 3, 4], extra: 0.6 },   // extra: how strong the shots at the other enemies are
-  pierce:   { damage: [1.3, 1.6, 1.9] },
-  trail:    { gap: 34, again: 0.35, radius: [30, 38, 46], life: [1.8, 2.2, 2.6], damage: [0.7, 0.95, 1.2] },   // again: seconds between two burns
-  ring:     { share: [0.35, 0.4, 0.45] },
-  edgeWalk: { reach: 95, rate: [1.6, 1.9, 2.2] },
-  burst:    { radius: [120, 128, 136], damage: [0.55, 0.65, 0.75] },
-  overflow: { reach: [160, 185, 210], time: 0.4, damage: [1.2, 1.5, 1.8], again: 1 },   // again: seconds before the next one
-  lastStand: { rate: [1.8, 2.2, 2.6] },        // normal on a full ground, rising evenly to rate at ground.gone
-  quake:    { radius: [300, 330, 360], damage: [1.6, 2, 2.4] },
-  roots:    { wait: 0.3, damage: [2.5, 3.25, 4], still: 60 },   // still: slower than this counts as standing
-  sand:     { speed: [0.75, 0.65, 0.55] },          // enemy speed on your ground
-  harvest:  { grow: [2.5, 3.25, 4] },
-
-  // Luck. The first choice has these chances, each wave after it adds a little. The rest is COMMON.
-  // combo: how much more often a card comes that completes one. stats2: how often a choice has two stats instead of one.
-  luck: { rare: 0.21, rareUp: 0.01, rareMax: 0.33, crown: 0.04, crownUp: 0.005, crownMax: 0.1, combo: 3, stats2: 0.2 },
-
-  // Combos. [a, b]: a with both upgrades at level 1, b with both at level 3, evenly in between.
-  // share: a part of the full health of the enemy that died, so it stays useful when enemies get tougher.
-  tremor:     { again: [2.4, 1.7], force: 700, damage: 1.5, after: 0.4, wider: 1.5 },   // damage: times QUAKE's. after: seconds until the second shake, wider: times its radius
-  splinter:   { share: [0.5, 0.85], turn: 0.5, speed: 820, life: 0.36, times: 2 },            // each hit makes two pieces with this share of the damage, and those split again
-  secondLife: { under: 0.62, grow: [2, 3], ground: [220, 320], safe: 2.5, reach: 700 },   // under: this share of a full ground. ground: what you come back with, once a run
-  borderland: { reach: 110, grow: [1.5, 2.5], shards: [1, 3], share: [0.3, 0.45], far: 460 },
-  wildfire:   { radius: [66, 90], life: 2.2, most: 40, jumps: [2, 4], far: 180, time: 1.4 },   // time: seconds an enemy burns after fire jumped to it
-  stuck:      { time: [1.3, 1.9], radius: [150, 200], share: [0.3, 0.5], spread: 0.9 },        // killed while frozen it shatters: hurts those near and freezes them for spread seconds
-  momentTime: 2.4,                                   // seconds a new combo shows its name
+  chase: 380,      // an enemy this close to you in the dark comes for you instead
+  space: { apart: 1.25, force: 40 },   // enemies keep this many times their size between them
+  spawnDistance: 800,
+  // Wave n (from 0): [with the first wave, more for each wave after it, the wave it starts in]
+  wave: {
+    normal: [10, 1, 0], fast: [2, 1.2, 1], heavy: [1, 0.4, 2],
+    seconds: [20, 1], secondsMax: 27,   // how long they keep coming
+    rush: 0.35,                           // this part of the wave comes at once, right at the start: that is what being late costs
+    burst: 3,                             // seconds between two groups. Every group comes from two sides at once
+    sides: [2, 2, 2, 2, 3, 3, 4],               // how many sides they come from, the last number stays
+    speed: 0.02, hp: 0.05,                // added for each wave
+  },
+  waveEndPause: 0.8,
+  lock: { over: 0.35, won: 0.8 },   // SPACE is ignored this long, so a press meant for dropping does not skip the end
 };
-
-const UPGRADES = {   // line: at most 6 words, only on a new card and on the pause screen
-  twin:     { name: 'TWIN SHOT',    line: 'Shoot more enemies at once' },
-  pierce:   { name: 'PIERCE',       line: 'Shots go through enemies' },
-  trail:    { name: 'FIRE TRAIL',   line: 'Moving leaves fire behind you' },
-  ring:     { name: 'RING OF FIRE', line: 'Your edge burns enemies' },
-  walker:   { name: 'EDGE WALKER',  line: 'Shoot faster near the edge' },
-  burst:    { name: 'BURST',        line: 'Killed enemies explode' },
-  overflow: { name: 'OVERFLOW',     line: 'Full ground: kills send a wave' },
-  last:     { name: 'LAST STAND',   line: 'Smaller ground, faster shots' },
-  quake:    { name: 'QUAKE',        line: 'Getting hit shakes the ground' },
-  roots:    { name: 'DEEP ROOTS',   line: 'Stand still to hit harder' },
-  sand:     { name: 'QUICKSAND',    line: 'Enemies walk slower on your ground' },
-  harvest:  { name: 'HARVEST',      line: 'Kills grow your ground more' },
-};
-const STATS = { damage: 'DAMAGE', rate: 'FIRE RATE', range: 'RANGE', ground: 'GROUND' };
-const TOP = 3;   // the highest level
-const val = (values, level) => values[level - 1];   // the value of a [a, b, c] setting at a level
-
-// Every upgrade has one partner. of: the left half of the mark, then the right half.
-const COMBOS = {
-  tremor:     { of: ['roots', 'quake'],     name: 'TREMOR',      line: 'Stand still: the ground shakes' },
-  splinter:   { of: ['twin', 'pierce'],     name: 'SPLINTER',    line: 'Shots split when they hit' },
-  secondLife: { of: ['last', 'harvest'],    name: 'SECOND LIFE', line: 'Heal fast when hurt. Live twice' },
-  borderland: { of: ['walker', 'overflow'], name: 'BORDERLAND',  line: 'Kills near the edge throw shards' },
-  wildfire:   { of: ['trail', 'burst'],     name: 'WILDFIRE',    line: 'Explosions leave fire that jumps' },
-  stuck:      { of: ['sand', 'ring'],       name: 'STUCK',       line: 'Enemies freeze at your edge' },
-};
-const COMBO_OF = {}, PARTNER = {};
-for (const id in COMBOS) COMBOS[id].of.forEach((up, i) => { COMBO_OF[up] = id; PARTNER[up] = COMBOS[id].of[1 - i]; });
-const active = (id, has = game.has) => COMBOS[id].of.every(up => has[up]);
-const activeCombos = (has = game.has) => Object.keys(COMBOS).filter(id => active(id, has));
-// The value of an [a, b] combo setting at the levels he has now.
-const grown = (id, [a, b]) => a + (b - a) * (game.has[COMBOS[id].of[0]] + game.has[COMBOS[id].of[1]] - 2) / (2 * TOP - 2);
-const placesLeft = () => Math.max(0, CFG.places - Object.keys(game.has).length);
-const RARITY = ['', 'COMMON', 'RARE', 'CROWN'];   // by how much the card gives
 
 const COLOR = {
   dark:   '#080405',
@@ -163,29 +67,27 @@ const COLOR = {
   line:   '#86141c',
   rim:    '#ff4b3e',
   bone:   '#f6e9dc',
-  clay:   '#c4937a',   // dry ground
-  crack:  '#3a100f',
-  fire:   '#ffa53a',   // everything your upgrades do
-  ember:  '#d4581c',   // fire that lies on the ground: darker, so you and the enemies stand out on it
-  joint:  '#5e2a12',   // behind the marks of a combo
-  rare:   '#45cbc0',   // RARE cards only. CROWN is bone with red crowns
+  clay:   '#c0392f',
+  gold:   '#ffa53a',   // the crown, and only the crown
+  stone:  '#54342b',
 };
 
 const W = 1920, H = 1080, CX = W / 2, CY = H / 2, TAU = Math.PI * 2;
 const FONT = '"Bahnschrift", "DIN Alternate", "Arial Narrow", Arial, sans-serif';
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 
 // ---------- Screen: draw in 1920x1080 units, scale to any window ----------
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-let view = { scale: 1, x: 0, y: 0 };
+let view = { scale: 1, x: 0, y: 0, halfW: CX, halfH: CY };   // halfW, halfH: how much is really seen, also on other screen shapes
 
 function resize() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.max(1, Math.round(innerWidth * dpr));
   canvas.height = Math.max(1, Math.round(innerHeight * dpr));
   const scale = Math.min(canvas.width / W, canvas.height / H);
-  view = { scale, x: (canvas.width - W * scale) / 2, y: (canvas.height - H * scale) / 2 };
+  view = { scale, x: (canvas.width - W * scale) / 2, y: (canvas.height - H * scale) / 2, halfW: canvas.width / scale / 2, halfH: canvas.height / scale / 2 };
 }
 addEventListener('resize', resize);
 resize();
@@ -210,50 +112,43 @@ addEventListener('keydown', e => {
   if (DIRS[e.code]) { if (!e.repeat) held.add(e.code); e.preventDefault(); }
   if (e.code === 'Space') {
     e.preventDefault();
-    if (game.state === 'over' && !e.repeat) { newGame('play'); return; }
-  }
-  if (game.state === 'choose' && !e.repeat && game.chooseTime > CFG.pickLock) {
-    const n = /^(?:Digit|Numpad)([123])$/.exec(e.code);
-    if (n) { if (n[1] <= game.offer.length) pickCard(n[1] - 1); }
-    else if (e.code === 'Space' || e.code === 'Enter') pickCard(game.cursor);
-    else if (DIRS[e.code]) moveCursor(game.offer.length, e.code);
-  } else if (game.state === 'won' && !e.repeat && game.wonTime > CFG.winLock) {
-    const n = /^(?:Digit|Numpad)([12])$/.exec(e.code);
-    if (n) pickEnding(n[1] - 1);
-    else if (e.code === 'Space' || e.code === 'Enter') pickEnding(game.cursor);
-    else if (DIRS[e.code]) moveCursor(ENDINGS.length, e.code);
+    if (!e.repeat) pressSpace();
   }
 });
-const moveCursor = (count, code) => { game.cursor = Math.min(count - 1, Math.max(0, game.cursor + DIRS[code][0])); };
 addEventListener('keyup', e => held.delete(e.code));
 addEventListener('blur', () => { held.clear(); pauseGame(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { held.clear(); pauseGame(); } });
 addEventListener('pointerdown', () => canvas.focus());
 
+function pressSpace() {
+  if (game.state === 'play') dropOne();
+  else if (CFG.lock[game.state] && game.endTime > CFG.lock[game.state]) newGame('play');
+}
+
 // ---------- Game state ----------
-// state: 'ready' (waiting for the first move), 'play', 'pause', 'choose' (picking an upgrade), 'over', 'won'
+// state: 'ready' (waiting for the first move), 'play', 'pause', 'over', 'won'. phase: 'calm' or 'wave'.
+// The middle of home is 0, 0. Everything lives in world units around it.
 let game;
+const cam = { x: 0, y: 0 };
+const told = new Set();   // the few lines that teach. Each is shown once per visit
 
 function newGame(state) {
   game = {
-    state, time: 0, clock: game ? game.clock : 0,
-    freeze: 0, shake: 0, hint: state === 'ready' ? 1 : 0, overTime: 0,
-    player: { x: CX, y: CY, vx: 0, vy: 0, safe: 0, reload: 0, aim: 0, size: 1, spotX: CX, spotY: CY, still: 0, here: 0, crumb: 0, stand: 0, root: 0, tremorIn: 0, echo: null, fireX: 1e9, fireY: 1e9 },
-    enemies: [], shots: [], seeds: [], bits: [], pops: [], fires: [], blasts: [], cracks: [], pulses: [], pulseIn: 0, flares: [], moments: [], sparks: [], reborn: false,
-    wave: 0, waveTime: 0, queue: [], waveTotal: 0, bar: 1, endIn: 0, live: 0, tough: { speed: 1, hp: 1, feed: 1 },
-    has: {},   // upgrade: level
-    stats: { damage: CFG.gun.damage, rate: 1, range: CFG.gun.range, ground: CFG.ground.max },
-    fired: {},   // combo: { n: how often it worked, at: when it last did }
-    hits: 0,
-    offer: [], cursor: 0, chooseTime: 0, wonTime: 0,
+    state, phase: 'calm', left: CFG.calm, wave: 0, waveTime: 0, queue: [], endIn: 0,
+    time: 0, clock: game ? game.clock : 0, freeze: 0, shake: 0, endTime: 0, winIn: 0, line: null,
+    player: { x: 0, y: 0, vx: 0, vy: 0, home: true, gone: 0, reload: 0, aim: -Math.PI / 2, size: 1, kick: 0 },
+    items: [], carried: [], found: [false, false, false, false, false], lit: [0, 0, 0, 0, 0], flying: [],
+    enemies: [], shots: [], seeds: [], bits: [], pops: [], flares: [], rings: [], ringIn: 0, call: 0,
+    caught: 0,
   };
-  startWave(0);
+  placeCrown();
+  placeClay();
   ground.goal = CFG.ground.start;
   ground.size = state === 'ready' ? CFG.ground.start : 0;   // on restart the ground opens up fast
   ground.glow = 0;
-  ground.bump.fill(0);
-  ground.bumpV.fill(0);
+  ground.bump.fill(0); ground.bumpV.fill(0); ground.dent.fill(0);
   shapeGround(0);
+  cam.x = cam.y = 0;
 }
 
 // Only play can pause: the other states already wait for you.
@@ -268,18 +163,96 @@ function resumeGame() {
   game.state = 'play';
 }
 
+function tell(id, line, seconds) {
+  if (told.has(id)) return;
+  told.add(id);
+  game.line = { id, line, time: 0, seconds };
+}
+
+// ---------- What lies out in the dark ----------
+const angleGap = (a, b) => Math.abs(((a - b) % TAU + TAU * 1.5) % TAU - Math.PI);
+
+function placeCrown() {   // new places each run, and never twice the same way in a row
+  let a = Math.random() * TAU;
+  CFG.crown.far.forEach((far, part) => {
+    const d = far * (1 + (Math.random() * 2 - 1) * CFG.crown.vary);
+    game.items.push({ kind: 'crown', part, x: Math.cos(a) * d, y: Math.sin(a) * d, r: CFG.crown.radius, lock: false });
+    a += (Math.random() < 0.5 ? -1 : 1) * (1.2 + Math.random() * 1.7);
+  });
+}
+
+function placeClay() {
+  const c = CFG.clay;
+  let lumps = game.items.filter(i => i.kind === 'clay').length;
+  for (let i = 0; lumps < c.count && i < 200; i++) {
+    const a = Math.random() * TAU, d = c.near + (c.far - c.near) * Math.random(), x = Math.cos(a) * d, y = Math.sin(a) * d;
+    if (game.items.some(o => Math.hypot(o.x - x, o.y - y) < 170)) continue;
+    game.items.push({ kind: 'clay', part: Math.floor(Math.random() * 3), x, y, r: c.radius, lock: false });
+    lumps++;
+  }
+}
+
+const slowness = () => 1 + game.carried.reduce((sum, i) => sum + CFG[i.kind].slow, 0);
+
+function pickUp() {
+  const p = game.player;
+  for (const i of game.items) {
+    const d = Math.hypot(i.x - p.x, i.y - p.y);
+    if (i.lock && d > i.r + 90) i.lock = false;   // what you dropped waits until you have stepped away
+    if (i.lock || p.home || p.gone > 0 || d > i.r + CFG.player.radius + 6) continue;
+    i.taken = true;
+    game.carried.push(i);
+    burst(i.x, i.y, 6, i.kind === 'crown' ? COLOR.gold : COLOR.clay, 160);
+    if (i.kind === 'crown') tell('carry', 'Carry it home. SPACE drops it', 6);
+  }
+  game.items = game.items.filter(i => !i.taken || (i.taken = false));
+}
+
+function dropOne() {   // the heaviest first: that is the one you want to lose when you have to run
+  const list = game.carried, i = list.find(i => i.kind === 'crown') || list[list.length - 1];
+  if (!i) return;
+  game.carried = list.filter(o => o !== i);
+  putDown(i);
+}
+
+function putDown(i) {
+  i.lock = true;
+  game.items.push(i);
+  burst(i.x, i.y, 5, COLOR.stone, 130);
+}
+
+function deliver(i) {
+  if (i.kind === 'clay') { game.seeds.push({ x: i.x, y: i.y, angle: Math.atan2(i.y, i.x), speed: 200, gain: CFG.clay.grow }); return; }
+  game.found[i.part] = true;
+  game.flying.push({ part: i.part, x: i.x + CX - cam.x, y: i.y + CY - cam.y, time: 0 });
+  game.rings.push({ r: ground.size * 0.2, speed: 1300, far: 1500, gold: true });
+  ground.glow = 1;
+  ground.bumpV.fill(170);
+  game.shake = Math.max(game.shake, 0.4);
+  if (game.found.every(Boolean)) game.winIn = 1.1;
+}
+
+function moveCarried(dt) {   // they are dragged behind you, one after the other
+  let lead = game.player;
+  for (const i of game.carried) {
+    const dx = i.x - lead.x, dy = i.y - lead.y, d = Math.hypot(dx, dy) || 1, gap = i.kind === 'crown' ? 66 : 44;
+    if (d > gap) { i.x = lead.x + dx / d * gap; i.y = lead.y + dy / d * gap; }
+    lead = i;
+  }
+}
+
 // ---------- The living ground ----------
-// The edge is a ring of points. Each point has a small spring, so the edge
-// dents where you are hit and swells where a kill feeds it.
+// The edge is a ring of points. Each point has a small spring, so the edge swells and shakes.
+// A bite also leaves a dent at its place. The ground slowly flows back to round, but smaller.
 const N = 96;
 const ground = {
   goal: 0, size: 0, glow: 0,
-  bump: new Float32Array(N), bumpV: new Float32Array(N), rim: new Float32Array(N),
+  bump: new Float32Array(N), bumpV: new Float32Array(N), dent: new Float32Array(N), rim: new Float32Array(N),
 };
 
 function shapeGround(dt) {
   const g = ground, t = game.clock;
-  const rate = g.goal < g.size ? 13 : 8;
+  const rate = g.goal < g.size ? 13 : 8, flow = Math.exp(-dt / 3.5);
   g.size += (g.goal - g.size) * (1 - Math.exp(-rate * dt));
   g.glow = Math.max(0, g.glow - dt * 2.5);
 
@@ -290,22 +263,19 @@ function shapeGround(dt) {
   const breath = Math.sin(t * 2.2) * 0.012;
   for (let i = 0; i < N; i++) {
     g.bump[i] += g.bumpV[i] * dt;
+    g.dent[i] *= flow;
     const a = i / N * TAU;
     const wave = 1 + breath
       + 0.050 * Math.sin(a * 3 + t * 0.25)
       + 0.035 * Math.sin(a * 5 - t * 0.40 + 1.7)
       + 0.018 * Math.sin(a * 8 + t * 0.60);
     // Bumps fade with the ground, so a tiny patch cannot turn inside out.
-    g.rim[i] = Math.max(0, g.size * wave + g.bump[i] * Math.min(1, g.size / 150));
-    if (game.state !== 'won') g.rim[i] = Math.min(g.rim[i], (CY - 8) / Math.abs(Math.sin(a)));   // a full ground still fits the screen
+    g.rim[i] = Math.max(g.size * 0.45, g.size * wave + (g.bump[i] + g.dent[i]) * Math.min(1, g.size / 150));
   }
 }
 
 // How far a thing is outside the ground. Below 0 it is on it.
-function pastRim(e) {
-  const x = e.x - CX, y = e.y - CY;
-  return Math.hypot(x, y) - rimAt(Math.atan2(y, x));
-}
+const pastRim = e => Math.hypot(e.x, e.y) - rimAt(Math.atan2(e.y, e.x));
 
 function rimAt(angle) {
   const f = ((angle / TAU) % 1 + 1) % 1 * N;
@@ -313,636 +283,216 @@ function rimAt(angle) {
   return ground.rim[i] * (1 - k) + ground.rim[(i + 1) % N] * k;
 }
 
-function pushRim(angle, force) {
+function eachRim(angle, narrow, act) {   // act(point, how close it is to this angle)
+  for (let i = 0; i < N; i++) { const d = angleGap(i / N * TAU, angle); act(i, Math.exp(-d * d * narrow)); }
+}
+const pushRim = (angle, force) => eachRim(angle, 12, (i, k) => { ground.bumpV[i] += force * k; });
+
+// Bites and lumps are pieces of clay, so on a small ground each one counts for more.
+const share = amount => amount * Math.sqrt(CFG.ground.start / Math.max(CFG.ground.gone, ground.goal));
+
+function feedGround(angle, gain) {
+  ground.goal = Math.max(ground.goal, Math.min(CFG.ground.max, ground.goal + share(gain)));
+  ground.glow = 1;
+  pushRim(angle, 420);
+}
+
+function biteGround(e) {
+  const a = Math.atan2(e.y, e.x), r = rimAt(a), big = e.type === 'heavy';
+  if (game.winIn > 0) return;
+  ground.goal -= share(e.bite);
+  eachRim(a, big ? 22 : 60, (i, k) => { ground.dent[i] -= k * (big ? 34 : 15); });
+  pushRim(a, big ? -300 : -130);
+  game.flares.push({ angle: a, life: 1, big });
+  for (let i = 0; i < (big ? 9 : 4); i++) {   // pieces of the ground fly off where it was bitten
+    const b = a + (Math.random() - 0.5) * 1.9, v = 120 + Math.random() * 260;
+    game.bits.push({ x: Math.cos(a) * r, y: Math.sin(a) * r, vx: Math.cos(b) * v, vy: Math.sin(b) * v, size: (big ? 11 : 7) + Math.random() * 9, turn: b, life: 1, fade: 1.6, color: COLOR.ground });
+  }
+  game.shake = Math.max(game.shake, big ? 0.45 : 0.16);
+  game.call = 1;
+  if (ground.goal < CFG.ground.gone) lose();
+}
+
+function lose() {
+  ground.goal = 0;
+  game.state = 'over';
+  game.shake = 1;
   for (let i = 0; i < N; i++) {
-    let d = Math.abs(i / N * TAU - ((angle % TAU) + TAU) % TAU);
-    d = Math.min(d, TAU - d);
-    ground.bumpV[i] += force * Math.exp(-d * d * 12);
+    const b = i / N * TAU, r = ground.rim[i] * (0.4 + Math.random() * 0.6), v = 60 + Math.random() * 220;
+    game.bits.push({ x: Math.cos(b) * r, y: Math.sin(b) * r, vx: Math.cos(b) * v, vy: Math.sin(b) * v, size: 9 + Math.random() * 16, turn: b, life: 1, fade: 0.7 + Math.random() * 0.5, color: COLOR.ground });
   }
-}
-
-// ---------- Rules ----------
-function waveSpec(n) {   // what wave n sends, and how tough it is
-  const top = CFG.waves.length - 1, base = CFG.waves[Math.min(n, top)], k = Math.max(0, n - top), e = CFG.endless;
-  const spec = { ...base };
-  if (!k) return spec;
-  for (const type in CFG.enemy) spec[type] = Math.round(base[type] * (1 + Math.min(e.moreMax, e.more * k)));
-  spec.live = Math.min(e.liveMax, base.live + e.live * k);
-  spec.speed = base.speed + Math.min(e.speedMax, e.speed * k);
-  spec.hp = base.hp * e.hp ** k;
-  return spec;
-}
-
-function startWave(n) {
-  const w = waveSpec(n);
-  game.wave = n;
-  game.live = w.live;
-  game.tough = { speed: w.speed, hp: w.hp, feed: w.feed };
-  game.waveTime = 0;
-  game.endIn = CFG.waveEndPause;
-  game.queue = [];
-  for (const type in CFG.enemy) {
-    const count = w[type] || 0;
-    // Heavies are slow, so they set out early enough not to drag the wave out.
-    const span = w.seconds * (type === 'heavy' ? 0.7 : 1);
-    for (let i = 0; i < count; i++) {
-      game.queue.push({ type, at: 0.4 + (i + Math.random() * 0.8) / count * span });
-    }
-  }
-  game.queue.sort((a, b) => a.at - b.at);
-  game.waveTotal = game.queue.length;
-  game.bar = 1;
-}
-
-function waveLeft() {   // 1 = all still to kill, 0 = none
-  return Math.min(1, (game.queue.length + game.enemies.length) / game.waveTotal);
-}
-
-function addEnemy(type, x, y) {
-  const base = CFG.enemy[type];
-  // From wave 2 on, no two have quite the same health. So a little more damage always kills some of them one shot sooner.
-  const hp = base.hp * game.tough.hp * (game.tough.hp > 1 ? 0.85 + Math.random() * 0.3 : 1);
-  const e = { type, ...base, speed: base.speed * game.tough.speed, hp, hpMax: hp, x, y, kx: 0, ky: 0, flash: 0, aimed: 0, burnIn: 0, ringed: false, face: 0, alight: 0, jumps: 0, frozen: 0, sunk: false };
-  game.enemies.push(e);
-  return e;
-}
-
-function spawnEnemy(type) {
-  const a = Math.random() * TAU, d = CFG.spawnDistance;
-  addEnemy(type, CX + Math.cos(a) * d, CY + Math.sin(a) * d);
-}
-
-function runWave(dt) {
-  game.waveTime += dt;
-  while (game.queue.length && game.queue[0].at <= game.waveTime && game.enemies.length < game.live) spawnEnemy(game.queue.shift().type);
-  if (game.queue.length || game.enemies.length || game.seeds.length) return;
-  game.endIn -= dt;
-  if (game.endIn > 0) return;
-  if (game.wave === CFG.waves.length - 1) win(); else offerCards();
-}
-
-// What an upgrade card can be: anything below level 3 while a place is free, then only what you own.
-const canCome = () => Object.keys(UPGRADES).filter(id => (game.has[id] || 0) < TOP && (game.has[id] || placesLeft()));
-// Would picking this upgrade switch its combo on?
-const completes = id => !game.has[id] && !!game.has[PARTNER[id]];
-
-function rollRarity() {
-  const l = CFG.luck, crown = Math.min(l.crownMax, l.crown + l.crownUp * game.wave), rare = Math.min(l.rareMax, l.rare + l.rareUp * game.wave);
-  const luck = Math.random();
-  return luck < crown ? 3 : luck < crown + rare ? 2 : 1;
-}
-
-// Rarity is how much a card really gives, so a card never looks better than it is:
-// level 1 can only gain 2 (RARE at most), level 2 only 1 (always COMMON). The same for a stat close to its limit.
-function rollCard(id) {
-  const from = game.has[id] || 0, to = Math.min(TOP, from + rollRarity());
-  return { id, from, to, rarity: to - from };
-}
-
-function rollStat(id, rarity = rollRarity()) {
-  const from = game.stats[id], next = r => Math.min(CFG.limit[id] || Infinity, from + val(CFG.stats[id], r));
-  while (rarity > 1 && next(rarity - 1) >= next(rarity)) rarity--;
-  return { id, stat: true, from, to: next(rarity), rarity };
-}
-
-// Two upgrades and a stat, sometimes one and two. What one side lacks the other fills, so there is always a choice.
-function offerCards() {
-  const ups = canCome().map(id => ({ id, weight: completes(id) ? CFG.luck.combo : 1 }));
-  const stats = Object.keys(STATS).filter(id => !(game.stats[id] >= CFG.limit[id]));
-  const want = Math.max(3 - stats.length, Math.random() < CFG.luck.stats2 ? 1 : 2);
-  game.offer = [];
-  while (ups.length && game.offer.length < want) {
-    let at = Math.random() * ups.reduce((sum, u) => sum + u.weight, 0), i = 0;
-    while (i < ups.length - 1 && (at -= ups[i].weight) > 0) i++;
-    game.offer.push(rollCard(ups.splice(i, 1)[0].id));
-  }
-  while (stats.length && game.offer.length < 3) game.offer.push(rollStat(stats.splice(Math.floor(Math.random() * stats.length), 1)[0]));
-  game.cursor = game.offer.length === 3 ? 1 : 0;
-  game.chooseTime = 0;
-  game.state = 'choose';
-}
-
-function pickCard(i) {
-  const card = game.offer[i], p = game.player;
-  game.moments = !card.stat && completes(card.id) ? [{ id: COMBO_OF[card.id], time: 0 }] : [];
-  if (card.stat) {
-    game.stats[card.id] = card.to;
-    if (card.id === 'ground') { ground.goal = card.to; ground.glow = 1; for (let n = 0; n < 8; n++) pushRim(n / 8 * TAU, 260); }
-  } else game.has[card.id] = card.to;
-  game.offer = [];
-  game.shots = [];
-  game.fires = [];
-  game.pulses = [];
-  game.sparks = [];
-  p.echo = null;
-  p.stand = p.root = p.tremorIn = 0;
-  p.fireX = 1e9;
-  p.vx = p.vy = 0;
-  game.state = 'play';
-  startWave(game.wave + 1);
 }
 
 function win() {
   game.state = 'won';
-  game.cursor = 0;
-  game.shots = [];
-  ground.goal = 1700;   // the red ground takes the whole screen
-  ground.glow = 1;
+  for (const e of game.enemies) burstEnemy(e);
+  game.enemies = []; game.shots = []; game.line = null;
+  ground.goal = 1500;   // the red land covers everything
 }
 
-const ENDINGS = [
-  { name: 'KEEP GOING', line: 'Harder waves, until you lose.' },
-  { name: 'NEW RUN',    line: 'Start again from wave 1.' },
-];
+// ---------- Calm and wave ----------
+const upTo = ([first, more, from = 0], n) => n < from ? 0 : Math.round(first + more * (n - from));
 
-function pickEnding(i) {
-  if (i === 1) { newGame('play'); return; }
-  held.clear();
-  ground.goal = CFG.ground.start;
-  offerCards();
+function startWave() {
+  const n = game.wave, w = CFG.wave, sides = w.sides[Math.min(n, w.sides.length - 1)];
+  game.phase = 'wave';
+  game.waveTime = 0;
+  game.endIn = CFG.waveEndPause;
+  const all = [];
+  for (const type in CFG.enemy) for (let i = 0; i < upTo(w[type], n); i++) all.push(type);
+  for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
+  const turn = Math.random() * TAU;
+  const angles = Array.from({ length: sides }, (_, i) => turn + (i + (Math.random() - 0.5) * 0.35) * TAU / sides);
+  const seconds = Math.min(w.secondsMax, w.seconds[0] + w.seconds[1] * n), groups = Math.max(2, Math.round(seconds / w.burst));
+  const rush = Math.round(all.length * w.rush);
+  game.queue = all.map((type, i) => {
+    const late = i - rush, g = late < 0 ? 0 : 1 + late % (groups - 1);
+    const half = late < 0 ? i % 2 : Math.floor(late / (groups - 1)) % 2;   // every group is split over two sides, as far apart as they go
+    const side = (g + (half ? Math.ceil(sides / 2) : 0)) % sides;
+    return { type, at: g * w.burst + Math.random() * 0.9, angle: angles[side] + (Math.random() - 0.5) * 0.42 };
+  }).sort((a, b) => a.at - b.at);
 }
 
-// A combo has just worked. Its mark top left beats, and the test counts it.
-function note(id) {
-  const f = game.fired[id] || (game.fired[id] = { n: 0, at: 0 });
-  f.n++;
-  f.at = game.clock;
+function addEnemy(type, x, y) {
+  const base = CFG.enemy[type], hp = base.hp * (1 + CFG.wave.hp * game.wave);
+  const e = { type, ...base, speed: base.speed * (1 + CFG.wave.speed * game.wave), hp, hpMax: hp, x, y, kx: 0, ky: 0, flash: 0, aimed: 0, face: Math.atan2(-y, -x), age: 0, biteIn: base.every * 0.6, lunge: 0 };
+  game.enemies.push(e);
+  return e;
 }
 
-const power = damage => damage * game.stats.damage;   // DAMAGE makes everything stronger
+function runPhase(dt) {
+  if (game.phase === 'calm') {
+    const before = Math.ceil(game.left);
+    game.left -= dt;
+    if (game.left <= CFG.warn && Math.ceil(game.left) !== before) {   // home calls, once every second
+      if (before === CFG.warn + 1) tell('defend', 'They come for your ground. Go home and defend it', 7);
+      callHome();
+    }
+    if (game.left <= 0) startWave();
+    return;
+  }
+  game.waveTime += dt;
+  while (game.queue.length && game.queue[0].at <= game.waveTime) {
+    const q = game.queue.shift(), p = game.player;
+    let d = CFG.spawnDistance;
+    if (!p.home && Math.hypot(Math.cos(q.angle) * d - p.x, Math.sin(q.angle) * d - p.y) < CFG.world.sight) d += CFG.world.sight * 1.6;   // never out of thin air in front of you
+    addEnemy(q.type, Math.cos(q.angle) * d, Math.sin(q.angle) * d);
+  }
+  if (!game.player.home && (game.ringIn -= dt) <= 0) { game.ringIn = 0.9; callHome(); }   // it keeps calling while you are away
+  if (game.queue.length || game.enemies.length) return;
+  game.endIn -= dt;
+  if (game.endIn > 0) return;
+  game.phase = 'calm';
+  game.left = CFG.calm;
+  game.wave++;
+  placeClay();
+}
 
-// from: where the hit came from. Shots bring their own, stronger push.
-function hurt(e, damage, from) {
+function callHome() {
+  game.rings.push({ r: ground.size, speed: 2600, far: 3300 });
+  game.call = 1;
+}
+
+// ---------- The fight ----------
+function hurt(e, damage) {
   if (e.hp <= 0) return;
   e.hp -= damage;
   e.flash = 0.1;
-  if (from) {
-    const dx = e.x - from.x, dy = e.y - from.y, d = Math.hypot(dx, dy) || 1;
-    e.kx += dx / d * 170 * e.push; e.ky += dy / d * 170 * e.push;
-  }
   if (e.hp <= 0) killEnemy(e);
 }
 
-function hitPlayer(enemy) {
-  const p = game.player, g = ground;
-  const a = Math.atan2(enemy.y - CY, enemy.x - CX);
-  game.hits++;
+function burst(x, y, count, color, force, size = 5) {
+  for (let i = 0; i < count; i++) {
+    const b = Math.random() * TAU, v = force * (0.4 + Math.random() * 0.6);
+    game.bits.push({ x, y, vx: Math.cos(b) * v, vy: Math.sin(b) * v, size: size + Math.random() * 7, turn: b, life: 1, fade: 2.6, color });
+  }
+}
 
-  // The lost ring breaks away into the dark.
-  for (let i = 0; i < N; i += 2) {
-    const b = i / N * TAU, r = g.rim[i] - Math.random() * enemy.loss;
-    const v = 40 + Math.random() * 130;
+function burstEnemy(e) {   // the body bursts open, and pieces fly on in the direction it was pushed
+  const big = e.type === 'heavy';
+  game.pops.push({ x: e.x, y: e.y, type: e.type, face: e.face, life: 1 });
+  for (let i = 0; i < (big ? 18 : 8); i++) {
+    const b = Math.random() * TAU, v = 90 + Math.random() * (big ? 380 : 250);
     game.bits.push({
-      x: CX + Math.cos(b) * r, y: CY + Math.sin(b) * r,
-      vx: Math.cos(b) * v, vy: Math.sin(b) * v,
-      size: 7 + Math.random() * 15, turn: Math.random() * TAU, life: 1, fade: 1.1 + Math.random() * 0.6,
-      color: COLOR.ground,
+      x: e.x, y: e.y, vx: Math.cos(b) * v + e.kx * 0.5, vy: Math.sin(b) * v + e.ky * 0.5,
+      size: (big ? 9 : 5) + Math.random() * 9, turn: b, life: 1, fade: 2.2, color: COLOR.rim,
     });
   }
-
-  g.goal -= enemy.loss;
-  pushRim(a, -420);
-  p.safe = CFG.player.safeTime;
-  game.freeze = 0.07;
-  game.shake = 1;
-
-  for (const e of game.enemies) {
-    const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
-    if (d >= CFG.shove.radius) continue;
-    e.kx += dx / d * CFG.shove.force; e.ky += dy / d * CFG.shove.force;
-  }
-  if (game.has.quake) shake('quake');
-  checkGround();
-}
-
-// A shot from the player.
-function shootAt(angle, more) {
-  const p = game.player, c = Math.cos(angle), s = Math.sin(angle), r = CFG.player.radius;
-  game.shots.push({ x: p.x + c * r, y: p.y + s * r, vx: c * CFG.gun.speed, vy: s * CFG.gun.speed, hit: [], ...more });
-}
-
-// QUAKE, TREMOR and its second shake: everyone near this point takes the QUAKE damage.
-function shake(kind, p = game.player) {
-  const radius = val(CFG.quake.radius, game.has.quake) * (kind === 'echo' ? CFG.tremor.wider : 1);
-  game.blasts.push({ x: p.x, y: p.y, life: 1, radius, kind });
-  for (const e of game.enemies) {
-    const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
-    if (d >= radius) continue;
-    if (kind !== 'quake') { e.kx += dx / d * CFG.tremor.force; e.ky += dy / d * CFG.tremor.force; }
-    hurt(e, power(val(CFG.quake.damage, game.has.quake)) * (kind === 'quake' ? 1 : CFG.tremor.damage));
-  }
-  game.enemies = game.enemies.filter(e => e.hp > 0);
-}
-
-function checkGround() {
-  if (ground.goal >= CFG.ground.gone) return;
-  if (active('secondLife') && !game.reborn) { rebirth(); return; }
-  ground.goal = 0;
-  game.state = 'over';
-}
-
-function rebirth() {   // SECOND LIFE: once a run the ground comes back
-  const p = game.player, c = CFG.secondLife;
-  game.reborn = true;
-  note('secondLife');
-  ground.goal = Math.min(groundMax(), grown('secondLife', c.ground));
-  ground.glow = 1;
-  p.safe = c.safe;
-  game.freeze = 0.25;
-  game.shake = 1;
-  game.blasts.push({ x: p.x, y: p.y, life: 1, radius: c.reach, kind: 'echo' });
-  for (const e of game.enemies) {
-    const dx = e.x - p.x, dy = e.y - p.y, d = Math.hypot(dx, dy) || 1;
-    if (d < c.reach) { e.kx = dx / d * CFG.shove.force * 1.5; e.ky = dy / d * CFG.shove.force * 1.5; }
-  }
-  for (let n = 0; n < 8; n++) pushRim(n / 8 * TAU, 520);
-  game.moments = [{ id: 'secondLife', time: 0, saved: true }];
-}
-
-function dryGround(dt) {
-  const p = game.player, d = CFG.dry;
-  const leave = () => { p.still = 0; for (const c of game.cracks) c.live = false; };
-  if (Math.hypot(p.x - p.spotX, p.y - p.spotY) > d.spot) { p.spotX = p.x; p.spotY = p.y; p.here = 0; leave(); }
-  p.here += dt;
-  // Strong upgrades can kill everyone far away. Without the limit you would then never dry.
-  if (p.here < d.rest && !game.enemies.some(e => Math.hypot(e.x - p.x, e.y - p.y) < d.danger)) { leave(); return; }
-  p.still += dt;
-  if (p.still > d.show && !game.cracks.some(c => c.live)) {
-    const old = game.cracks.find(c => c.x === p.spotX && c.y === p.spotY);   // same spot: the same cracks open again
-    if (old) old.live = true;
-    else {
-      p.spotX = p.x; p.spotY = p.y;   // the cracks start exactly at the feet
-      game.cracks.push({ x: p.x, y: p.y, k: 0, live: true, lines: crackLines(p.x, p.y) });
-    }
-  }
-  if (p.still <= d.wait) return;
-  ground.goal -= (d.lossFrom + (d.loss - d.lossFrom) * Math.min(1, (p.still - d.wait) / d.ramp)) * dt;
-  p.crumb -= dt;
-  if (p.crumb <= 0) { p.crumb = 0.045; crumble(); }
-  checkGround();
-}
-
-function crumble() {   // one dry piece breaks off the edge
-  const a = Math.random() * TAU, r = rimAt(a), v = 25 + Math.random() * 60;
-  pushRim(a, -45);
-  game.bits.push({
-    x: CX + Math.cos(a) * r, y: CY + Math.sin(a) * r, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
-    size: 9 + Math.random() * 13, turn: a, life: 1, fade: 1.1, color: COLOR.clay,
-  });
-}
-
-// Dry clay breaks into uneven plates: random cells (Voronoi), small at the feet and
-// bigger further out. Returns the cracks between them. Each point is { x, y, k }, where k
-// says when the crack gets there: 0 at the feet, 1 at the edge of the ground.
-const CRACK_WIDTHS = [1.1, 1.6, 2.2];
-
-function crackLines(px, py) {
-  // 1. One seed per plate, a little past the edge in case the ground grows.
-  const seeds = [];
-  for (let i = 0; i < 1200; i++) {
-    const a = Math.random() * TAU, u = Math.random() * 1.35, r = Math.max(120, rimAt(a));   // a tiny ground still needs plates
-    const x = px + (CX + Math.cos(a) * r - px) * u, y = py + (CY + Math.sin(a) * r - py) * u;
-    const space = (32 + 0.17 * Math.hypot(x - px, y - py)) * (0.7 + Math.random() * 0.7);
-    if (seeds.every(s => Math.hypot(s.x - x, s.y - y) > space)) seeds.push({ x, y });
-  }
-
-  // 2. Cut each plate out of a big square, nearest neighbours first. Each side remembers
-  //    its neighbour, so a corner is known by the three plates that meet there.
-  const corners = new Map(), cracks = [];
-  const corner = (i, a, b, x, y) => {
-    const key = [i, a, b].sort((m, n) => m - n).join();
-    if (!corners.has(key)) corners.set(key, { x, y, links: [], k: Infinity });
-    return corners.get(key);
-  };
-  seeds.forEach((s, i) => {
-    let cell = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y], n) => ({ x: s.x + x * 2000, y: s.y + y * 2000, side: -1 - n }));
-    const others = seeds.map((o, j) => ({ o, j, d: Math.hypot(o.x - s.x, o.y - s.y) })).filter(n => n.j !== i).sort((a, b) => a.d - b.d);
-    for (const { o, j, d } of others) {
-      if (d > 2 * Math.max(...cell.map(c => Math.hypot(c.x - s.x, c.y - s.y)))) break;
-      const nx = (o.x - s.x) / d, ny = (o.y - s.y) / d;
-      const out = c => (c.x - s.x) * nx + (c.y - s.y) * ny - d / 2;
-      const cut = [];
-      cell.forEach((c, n) => {   // c.side is the side from c to the next corner
-        const e = cell[(n + 1) % cell.length], co = out(c), eo = out(e), m = co / (co - eo);
-        if (co <= 0) cut.push(c);
-        if (co <= 0 && eo > 0) cut.push({ x: c.x + (e.x - c.x) * m, y: c.y + (e.y - c.y) * m, side: j });
-        if (co > 0 && eo <= 0) cut.push({ x: c.x + (e.x - c.x) * m, y: c.y + (e.y - c.y) * m, side: c.side });
-      });
-      cell = cut;
-    }
-    cell.forEach((c, n) => {
-      if (c.side <= i) return;   // the outer square, or already added by the other plate
-      const before = cell[(n + cell.length - 1) % cell.length], after = cell[(n + 1) % cell.length];
-      const A = corner(i, before.side, c.side, c.x, c.y), B = corner(i, c.side, after.side, after.x, after.y);
-      const crack = { A, B, length: Math.hypot(A.x - B.x, A.y - B.y) };
-      cracks.push(crack);
-      A.links.push(crack);
-      B.links.push(crack);
-    });
-  });
-
-  // 3. Grow from the corner nearest the feet, along the cracks, no faster than the drying spreads.
-  const spread = (x, y) => {   // 0 at the feet, 1 at the edge in that direction
-    const d = Math.hypot(x - px, y - py) || 1;
-    let near = 0, far = 1200;
-    for (let i = 0; i < 12; i++) {
-      const m = (near + far) / 2, mx = px + (x - px) / d * m - CX, my = py + (y - py) / d * m - CY;
-      if (Math.hypot(mx, my) < rimAt(Math.atan2(my, mx))) near = m; else far = m;
-    }
-    return d / Math.max(1, far);
-  };
-  const nodes = [...corners.values()], pace = 1 / 900;
-  if (!nodes.length) return [];
-  for (const n of nodes) n.at = spread(n.x, n.y);
-  const first = nodes.reduce((a, b) => Math.hypot(a.x - px, a.y - py) < Math.hypot(b.x - px, b.y - py) ? a : b);
-  first.k = 0;
-  const open = [first];
-  while (open.length) {
-    let n = 0;
-    for (let i = 1; i < open.length; i++) if (open[i].k < open[n].k) n = i;
-    const c = open.splice(n, 1)[0];
-    if (c.done) continue;
-    c.done = true;
-    for (const link of c.links) {
-      const o = link.A === c ? link.B : link.A, k = Math.max(o.at, c.k + link.length * pace);
-      if (!o.done && k < o.k) { o.k = k; o.from = link; open.push(o); }
-    }
-  }
-
-  // 4. Slightly jagged lines. A few thin out and stop before they join another.
-  return cracks.filter(c => Math.min(c.A.k, c.B.k) < 1.3).map(c => {
-    const [a, b] = c.A.k <= c.B.k ? [c.A, c.B] : [c.B, c.A];
-    const stops = b.from !== c && c.length > 24 && Math.random() < 0.4;
-    const end = stops ? 0.4 + Math.random() * 0.3 : 1, k1 = Math.max(b.k, a.k + c.length * pace);
-    const parts = Math.max(1, Math.round(c.length * end / 11)), points = [];
-    for (let i = 0; i <= parts; i++) {
-      const t = i / parts * end, off = i === 0 || (i === parts && !stops) ? 0 : (Math.random() - 0.5) * 5;
-      points.push({
-        x: a.x + (b.x - a.x) * t - (b.y - a.y) / c.length * off,
-        y: a.y + (b.y - a.y) * t + (b.x - a.x) / c.length * off,
-        k: a.k + (k1 - a.k) * t,
-      });
-    }
-    return { points, stops, width: Math.floor(Math.random() * 3) };
-  });
-}
-
-// k is how far the drying has spread: 0 at the feet, 1 at the edge. It runs on a little
-// past 1, so ground won meanwhile cracks too.
-function moveCracks(dt) {
-  const d = CFG.dry, now = Math.min(1.3, (game.player.still - d.show) / (d.wait - d.show));
-  for (const c of game.cracks) {
-    const dries = c.live && game.state === 'play';
-    c.k = Math.max(dries ? now : 0, Math.min(c.k, dries ? 1.3 : 1) - dt / d.heal);
-  }
-  game.cracks = game.cracks.filter(c => c.live || c.k > 0);
-}
-
-const groundMax = () => game.stats.ground;
-const smallGround = () => active('secondLife') && ground.goal < groundMax() * CFG.secondLife.under;
-
-// How much more a kill is worth. past: how far from the edge it happened.
-// Once the edge crumbles only the normal gain is left, like DEEP ROOTS ends there too.
-function growth(past) {
-  const has = game.has, dry = game.player.still > CFG.dry.wait;
-  const border = !dry && active('borderland') && Math.abs(past) < CFG.borderland.reach;
-  const life = !dry && smallGround();
-  const all = dry ? 1 : (has.harvest ? val(CFG.harvest.grow, has.harvest) : 1) * (border ? grown('borderland', CFG.borderland.grow) : 1) * (life ? grown('secondLife', CFG.secondLife.grow) : 1);
-  return { all, border, life };
 }
 
 function killEnemy(e) {
-  const a = Math.atan2(e.y - CY, e.x - CX), big = e.type === 'heavy';
-  const past = pastRim(e), k = growth(past);
-  game.seeds.push({ x: e.x, y: e.y, angle: a, speed: 260, gain: e.gain * game.tough.feed * k.all, border: k.border, life: k.life });
-  if (k.life) note('secondLife');
-  // The body bursts open, and pieces fly on in the direction it was pushed.
-  game.pops.push({ x: e.x, y: e.y, type: e.type, face: e.face, life: 1 });
-  if (big) game.shake = Math.max(game.shake, 0.35);
-  for (let i = 0; i < (big ? 14 : 7); i++) {
-    const b = Math.random() * TAU, v = 90 + Math.random() * (big ? 330 : 230);
-    game.bits.push({
-      x: e.x, y: e.y, vx: Math.cos(b) * v + e.kx * 0.4, vy: Math.sin(b) * v + e.ky * 0.4,
-      size: (big ? 8 : 5) + Math.random() * 8, turn: b, life: 1, fade: 2.4, color: COLOR.rim,
-    });
-  }
-  if (game.has.burst) {
-    if (active('wildfire') && game.fires.length < CFG.wildfire.most) {
-      note('wildfire');
-      game.fires.push({ x: e.x, y: e.y, life: CFG.wildfire.life, full: CFG.wildfire.life, radius: grown('wildfire', CFG.wildfire.radius), wild: true });
-    }
-    blastAt(e, 'burst', val(CFG.burst.radius, game.has.burst), power(val(CFG.burst.damage, game.has.burst)));
-  }
-  if (k.border || (active('borderland') && Math.abs(past) < CFG.borderland.reach)) throwShards(e);
-  if (e.frozen > 0) {   // STUCK: it shatters, and those near it freeze too
-    const c = CFG.stuck;
-    note('stuck');
-    for (const o of blastAt(e, 'shatter', grown('stuck', c.radius), e.hpMax * grown('stuck', c.share))) if (o.hp > 0) o.frozen = Math.max(o.frozen, c.spread);
-  }
-  if (overflowReady()) {
-    game.pulseIn = CFG.overflow.again;
-    game.pulses.push({ out: 0, hit: new Set() });
-    ground.glow = 1;
-  }
+  const big = e.type === 'heavy';
+  burstEnemy(e);
+  game.shake = Math.max(game.shake, big ? 0.6 : 0.2);
+  if (big) game.freeze = 0.05;
 }
 
-// OVERFLOW waits for two things: a full ground, and its second of rest. The edge shows when it is ready.
-const overflowReady = () => !!game.has.overflow && ground.goal >= groundMax() - 0.01 && game.pulseIn <= 0;
-
-// An explosion around a point. Returns everyone it reached.
-function blastAt(at, kind, radius, damage) {
-  game.blasts.push({ x: at.x, y: at.y, life: 1, radius, kind });
-  const near = game.enemies.filter(o => o !== at && o.hp > 0 && Math.hypot(o.x - at.x, o.y - at.y) < radius + o.radius);
-  for (const o of near) hurt(o, damage, at);
-  return near;
-}
-
-// BORDERLAND: pieces of the edge fly at the nearest enemies.
-function throwShards(e) {
-  const c = CFG.borderland, gap = o => Math.hypot(o.x - e.x, o.y - e.y) - o.radius;
-  const near = game.enemies.filter(o => o.hp > 0 && o !== e && gap(o) < c.far).sort((a, b) => gap(a) - gap(b)).slice(0, Math.round(grown('borderland', c.shards)));
-  if (near.length) note('borderland');
-  for (const to of near) {
-    const a = Math.atan2(to.y - e.y, to.x - e.x), v = CFG.gun.speed * 0.6;
-    game.shots.push({ x: e.x, y: e.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.75, hit: [e], damage: e.hpMax * grown('borderland', c.share), shard: true, split: true });
-  }
-}
-
-// OVERFLOW: a ring runs outward from the edge and hits each enemy it passes once.
-function movePulses(dt) {
-  if (!game.has.overflow) return;
-  const o = CFG.overflow, reach = val(o.reach, game.has.overflow), damage = power(val(o.damage, game.has.overflow));
-  game.pulseIn -= dt;
-  for (const w of game.pulses) {
-    w.out += reach / o.time * dt;
-    for (const e of game.enemies) {
-      if (e.hp <= 0 || w.hit.has(e)) continue;
-      const past = pastRim(e);
-      if (past > -e.radius - 20 && past - e.radius < w.out) { w.hit.add(e); hurt(e, damage, { x: CX, y: CY }); }
-    }
-  }
-  game.pulses = game.pulses.filter(w => w.out < reach);
-}
-
-// DEEP ROOTS: stand counts seconds without moving. The drying decides when it ends.
-function growRoots(dt) {
-  const p = game.player, standing = Math.hypot(p.vx, p.vy) < CFG.roots.still && p.still <= CFG.dry.wait;
-  p.stand = standing ? p.stand + dt : 0;
-  // TREMOR: the ground shakes as soon as you stand, and again and again while you do.
-  p.tremorIn -= dt;
-  if (active('tremor') && rooted() && p.tremorIn <= 0) {
-    p.tremorIn = grown('tremor', CFG.tremor.again);
-    note('tremor');
-    shake('tremor');
-    p.echo = { x: p.x, y: p.y, in: CFG.tremor.after };
-    for (let i = 0; i < 12; i++) pushRim(i / 12 * TAU, i % 2 ? 330 : -330);
-    game.shake = Math.max(game.shake, 0.4);
-  }
-  if (p.echo && (p.echo.in -= dt) <= 0) {   // the second shake, from the same spot
-    shake('echo', p.echo);
-    p.echo = null;
-    for (let i = 0; i < 12; i++) pushRim(i / 12 * TAU, i % 2 ? -400 : 400);
-    game.shake = Math.max(game.shake, 0.55);
-  }
-  // What you see: roots grow while you wait and pull back fast when it ends.
-  p.root = standing ? Math.max(p.root - dt * 6, Math.min(1, p.stand / CFG.roots.wait)) : Math.max(0, p.root - dt * 6);
-}
-
-const rooted = () => !!game.has.roots && game.player.stand >= CFG.roots.wait;
-
-function feedGround(angle, gain = CFG.enemy.normal.gain) {
-  ground.goal = Math.max(ground.goal, Math.min(groundMax(), ground.goal + gain));
-  ground.glow = 1;
-  pushRim(angle, 300);
-}
-
-// ---------- Update ----------
-function movePlayer(dt) {
+function caughtBy(e) {   // it caught you in the dark: everything stays there, and you rise again at home
   const p = game.player;
-  let dx = 0, dy = 0;
-  for (const code of held) { dx += DIRS[code][0]; dy += DIRS[code][1]; }
-  dx = Math.sign(dx); dy = Math.sign(dy);
-  if (dx && dy) { dx *= Math.SQRT1_2; dy *= Math.SQRT1_2; }
-
-  if (game.state === 'ready' && (dx || dy)) game.state = 'play';
-
-  const ease = 1 - Math.exp(-CFG.player.accel * dt);
-  p.vx += (dx * CFG.player.speed - p.vx) * ease;
-  p.vy += (dy * CFG.player.speed - p.vy) * ease;
-  p.x += p.vx * dt;
-  p.y += p.vy * dt;
-  keepOnGround(p);
+  for (const i of game.carried) putDown(i);
+  game.carried = [];
+  burst(p.x, p.y, 22, COLOR.bone, 420);
+  game.caught++;
+  game.freeze = 0.09;
+  game.shake = 1;
+  Object.assign(p, { x: 0, y: 0, vx: 0, vy: 0, home: true, gone: CFG.player.reform, size: 0 });
 }
-
-function keepOnGround(p) {
-  const ox = p.x - CX, oy = p.y - CY, d = Math.hypot(ox, oy);
-  const a = Math.atan2(oy, ox);
-  const limit = Math.max(0, rimAt(a) - CFG.player.radius);
-  if (d > limit) {
-    p.x = CX + Math.cos(a) * limit;
-    p.y = CY + Math.sin(a) * limit;
-    const out = p.vx * Math.cos(a) + p.vy * Math.sin(a);   // drop outward speed, keep the slide
-    if (out > 0) { p.vx -= out * Math.cos(a); p.vy -= out * Math.sin(a); }
-  }
-}
-
-function onEdge() {
-  return -pastRim(game.player) < CFG.edgeWalk.reach;
-}
-
-// How far LAST STAND has risen: 0 on a full ground, 1 when it is almost gone.
-function lastStand(size) {
-  return Math.min(1, Math.max(0, (groundMax() - size) / (groundMax() - CFG.ground.gone)));
-}
-
-// The gun numbers. The game shoots with these and the screens show them.
-function gunStats(has, { edge = false, size = groundMax(), standing = false, stats = game.stats } = {}) {
-  return {
-    damage: stats.damage * (has.pierce ? val(CFG.pierce.damage, has.pierce) : 1) * (has.roots && standing ? val(CFG.roots.damage, has.roots) : 1),
-    rate: stats.rate * (has.walker && edge ? val(CFG.edgeWalk.rate, has.walker) : 1)   // shots per second
-      * (has.last ? 1 + (val(CFG.lastStand.rate, has.last) - 1) * lastStand(size) : 1) / CFG.gun.delay,
-    targets: has.twin ? val(CFG.twin.targets, has.twin) : 1,
-    range: stats.range,
-  };
-}
-
-const gunNow = () => gunStats(game.has, { edge: onEdge(), size: ground.goal, standing: rooted() });
 
 function shoot(dt) {
-  const p = game.player, gun = gunNow();
-  const gap = e => Math.hypot(e.x - p.x, e.y - p.y) - e.radius;
-  const near = game.enemies.filter(e => e.hp > 0 && gap(e) < gun.range - 20).sort((a, b) => gap(a) - gap(b)).slice(0, gun.targets);
-  const target = near[0];
-  for (const e of near) e.aimed = 0.08;   // its edge turns pale: this is what you are shooting at
-  if (target) p.aim = Math.atan2(target.y - p.y, target.x - p.x);
-  p.quick = !!game.has.walker && onEdge();
-  p.reload -= dt * gun.rate;   // counts in shots
-  if (target && p.reload <= 0) {
-    p.reload = 1;
-    const life = 0.6 + (gun.range - CFG.gun.range) / CFG.gun.speed;
-    near.forEach((e, i) => shootAt(Math.atan2(e.y - p.y, e.x - p.x), { life, damage: gun.damage * (i ? CFG.twin.extra : 1), extra: i > 0, hot: rooted() }));
-  }
-}
-
-function layFire(dt) {
-  const p = game.player, t = CFG.trail, l = game.has.trail;
-  if (l && Math.hypot(p.vx, p.vy) > 60 && Math.hypot(p.fireX - p.x, p.fireY - p.y) >= t.gap) {
-    p.fireX = p.x; p.fireY = p.y;
-    game.fires.push({ x: p.x, y: p.y, life: val(t.life, l), full: val(t.life, l), radius: val(t.radius, l) });
-  }
-  for (const f of game.fires) f.life -= dt;
-  game.fires = game.fires.filter(f => f.life > 0);
-}
-
-function burnEnemies(dt) {
-  const stuck = active('stuck'), wild = active('wildfire');
+  const p = game.player, gun = CFG.gun;
+  p.kick = Math.max(0, p.kick - dt * 9);
+  p.reload -= dt;
+  if (!p.home || p.gone > 0) return;
+  let target = null, best = gun.range;
   for (const e of game.enemies) {
-    if (e.hp <= 0) continue;
-    e.burnIn -= dt;
-    e.alight = Math.max(0, e.alight - dt);
-    if (e.burnIn <= 0) {
-      const inFire = game.fires.some(f => Math.hypot(f.x - e.x, f.y - e.y) < f.radius + e.radius);
-      if (inFire && wild) e.jumps = Math.round(grown('wildfire', CFG.wildfire.jumps));
-      if (inFire || e.alight > 0) {
-        e.burnIn = CFG.trail.again;
-        if (wild && e.jumps > 0) jumpFire(e);
-        hurt(e, power(val(CFG.trail.damage, game.has.trail)));
-      } else e.jumps = 0;
-    }
-    if (game.has.ring && !e.ringed && e.hp > 0 && pastRim(e) < 0) {
-      e.ringed = true;
-      pushRim(Math.atan2(e.y - CY, e.x - CX), 160);
-      if (stuck) { e.frozen = grown('stuck', CFG.stuck.time); note('stuck'); }
-      hurt(e, e.hpMax * val(CFG.ring.share, game.has.ring));
-    }
+    const gap = Math.hypot(e.x - p.x, e.y - p.y) - e.radius;
+    if (e.hp > 0 && gap < best) { best = gap; target = e; }
   }
+  if (!target) return;
+  target.aimed = 0.08;   // its edge turns pale: this is what you are shooting at
+  p.aim = Math.atan2(target.y - p.y, target.x - p.x);
+  if (p.reload > 0) return;
+  p.reload = gun.delay;
+  p.kick = 1;
+  const c = Math.cos(p.aim), s = Math.sin(p.aim), r = CFG.player.radius + 6;
+  game.shots.push({ x: p.x + c * r, y: p.y + s * r, vx: c * gun.speed, vy: s * gun.speed, life: (gun.range + 110) / gun.speed });
 }
 
-// WILDFIRE: each time an enemy burns, the fire jumps to the nearest one that does not.
-function jumpFire(e) {
-  let to = null, best = CFG.wildfire.far;
-  for (const o of game.enemies) {
-    if (o === e || o.hp <= 0 || o.alight > 0) continue;
-    const d = Math.hypot(o.x - e.x, o.y - e.y);
-    if (d < best) { best = d; to = o; }
+function moveShots(dt) {
+  for (const s of game.shots) {
+    s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
+    for (const e of game.enemies) {
+      if (e.hp <= 0 || Math.hypot(e.x - s.x, e.y - s.y) >= e.radius + 7) continue;
+      e.kx += s.vx * 0.13 * e.push; e.ky += s.vy * 0.13 * e.push;
+      for (let i = 0; i < 4; i++) {   // chips fly back from where it was hit
+        const b = Math.atan2(-s.vy, -s.vx) + (Math.random() - 0.5) * 1.6, v = 180 + Math.random() * 240;
+        game.bits.push({ x: s.x, y: s.y, vx: Math.cos(b) * v, vy: Math.sin(b) * v, size: 4 + Math.random() * 5, turn: b, life: 1, fade: 4.5, color: COLOR.bone });
+      }
+      hurt(e, CFG.gun.damage);
+      s.life = 0;
+      break;
+    }
   }
-  if (!to) return;
-  to.alight = CFG.wildfire.time;
-  to.jumps = --e.jumps;
-  to.burnIn = Math.max(to.burnIn, 0.12);
-  game.sparks.push({ x: e.x, y: e.y, to, tx: to.x, ty: to.y, life: 1 });
+  game.shots = game.shots.filter(s => s.life > 0);
+  game.enemies = game.enemies.filter(e => e.hp > 0);
 }
 
 function moveEnemies(dt) {
-  const p = game.player, list = game.enemies, sand = game.has.sand && val(CFG.sand.speed, game.has.sand);
+  const p = game.player, list = game.enemies;
   for (const e of list) {
-    const a = Math.atan2(p.y - e.y, p.x - e.x);
-    if (!e.frozen) e.face = a;
+    e.age += dt;
     e.flash = Math.max(0, e.flash - dt);
     e.aimed = Math.max(0, e.aimed - dt);
-    e.sunk = !!sand && pastRim(e) < 0;
-    e.frozen = Math.max(0, e.frozen - dt);
-    const speed = e.frozen > 0 ? 0 : e.speed * (e.sunk ? sand : 1);
+    e.lunge = Math.max(0, e.lunge - dt * 5);
+    const chase = !p.home && Math.hypot(p.x - e.x, p.y - e.y) < CFG.chase;
+    const a = chase ? Math.atan2(p.y - e.y, p.x - e.x) : Math.atan2(-e.y, -e.x);
+    e.face = a;
+    const atRim = pastRim(e) <= e.radius * 0.75 + 3;
+    if (atRim && !chase) {
+      e.biteIn -= dt;
+      if (e.biteIn <= 0) { e.biteIn = e.every; e.lunge = 1; biteGround(e); if (game.state !== 'play') return; }
+    }
+    const speed = atRim && !chase ? 0 : e.speed;
     e.x += (Math.cos(a) * speed + e.kx) * dt;
     e.y += (Math.sin(a) * speed + e.ky) * dt;
     const slow = Math.exp(-6 * dt);
@@ -963,73 +513,86 @@ function moveEnemies(dt) {
       a.x -= dx * ka; a.y -= dy * ka; b.x += dx * kb; b.y += dy * kb;
     }
   }
-}
-
-function moveShots(dt) {
-  const splits = active('splinter') ? CFG.splinter.times : 0, share = splits && grown('splinter', CFG.splinter.share), pieces = [];
-  for (const s of game.shots) {
-    s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
-    for (const e of game.enemies) {
-      const reach = e.radius + 6, dx = e.x - s.x;
-      if (dx > reach || dx < -reach) continue;
-      if (e.hp > 0 && Math.hypot(dx, e.y - s.y) < reach && !s.hit.includes(e)) {
-        e.kx += s.vx * 0.14 * e.push; e.ky += s.vy * 0.14 * e.push;
-        if (!s.piece) for (let i = 0; i < 3; i++) {   // chips fly back from where it was hit
-          const b = Math.atan2(-s.vy, -s.vx) + (Math.random() - 0.5) * 1.6, v = 160 + Math.random() * 200;
-          game.bits.push({ x: s.x, y: s.y, vx: Math.cos(b) * v, vy: Math.sin(b) * v, size: 4 + Math.random() * 5, turn: b, life: 1, fade: 4.5, color: COLOR.bone });
-        }
-        hurt(e, s.damage);
-        s.hit.push(e);
-        if (!s.split && (s.piece || 0) < splits) {   // SPLINTER: once per shot, and the pieces split once more
-          s.split = true;
-          if (!s.piece) note('splinter');
-          for (const turn of [-CFG.splinter.turn, CFG.splinter.turn]) {
-            const b = Math.atan2(s.vy, s.vx) + turn;
-            pieces.push({ x: s.x, y: s.y, vx: Math.cos(b) * CFG.splinter.speed, vy: Math.sin(b) * CFG.splinter.speed, life: CFG.splinter.life, hit: s.piece ? [...s.hit] : [e], damage: s.damage * share, piece: (s.piece || 0) + 1 });
-          }
-        }
-        if (s.piece || s.shard || !game.has.pierce) { s.life = 0; break; }
-      }
-    }
+  for (const e of list) {   // the edge holds them out: they eat their way in
+    const a = Math.atan2(e.y, e.x), least = rimAt(a) + e.radius * 0.45;
+    if (Math.hypot(e.x, e.y) < least) { e.x = Math.cos(a) * least; e.y = Math.sin(a) * least; }
   }
-  game.shots = game.shots.filter(s => s.life > 0).concat(pieces);
-  game.enemies = game.enemies.filter(e => e.hp > 0);
 }
 
-function moveSeeds(dt) {
+// ---------- Update ----------
+function movePlayer(dt) {
+  const p = game.player;
+  let dx = 0, dy = 0;
+  for (const code of held) { dx += DIRS[code][0]; dy += DIRS[code][1]; }
+  dx = Math.sign(dx); dy = Math.sign(dy);
+  if (dx && dy) { dx *= Math.SQRT1_2; dy *= Math.SQRT1_2; }
+  if (game.state === 'ready' && (dx || dy)) game.state = 'play';
+  if (p.gone > 0) {
+    p.gone = Math.max(0, p.gone - dt);
+    p.size = 1 - p.gone / CFG.player.reform;
+    return;
+  }
+  p.size = 1;
+  const ease = 1 - Math.exp(-CFG.player.accel * dt), speed = p.home ? CFG.player.speed : CFG.player.out / slowness();
+  p.vx += (dx * speed - p.vx) * ease;
+  p.vy += (dy * speed - p.vy) * ease;
+  p.x += p.vx * dt;
+  p.y += p.vy * dt;
+  if (!p.home && (dx || dy)) p.aim = Math.atan2(dy, dx);
+
+  const past = pastRim(p), r = CFG.player.radius;
+  if (p.home) {
+    if (game.phase === 'wave') keepOnGround(p);   // while they attack, the edge holds you in
+    else if (past > r) p.home = false;
+  } else if (past < -r * 0.5) {
+    p.home = true;
+    for (const i of game.carried) deliver(i);
+    game.carried = [];
+  }
+  const d = Math.hypot(p.x, p.y), most = CFG.world.radius;
+  if (d > most) { p.x *= most / d; p.y *= most / d; }
+}
+
+function keepOnGround(p) {
+  const d = Math.hypot(p.x, p.y), a = Math.atan2(p.y, p.x), limit = Math.max(0, rimAt(a) - CFG.player.radius);
+  if (d <= limit) return;
+  p.x = Math.cos(a) * limit;
+  p.y = Math.sin(a) * limit;
+  const out = p.vx * Math.cos(a) + p.vy * Math.sin(a);   // drop outward speed, keep the slide
+  if (out > 0) { p.vx -= out * Math.cos(a); p.vy -= out * Math.sin(a); }
+}
+
+function moveSeeds(dt) {   // lumps you brought home fly to the edge and make it grow
   for (const s of game.seeds) {
     s.speed += 1900 * dt;
-    const r = rimAt(s.angle);
-    const dx = CX + Math.cos(s.angle) * r - s.x, dy = CY + Math.sin(s.angle) * r - s.y;
+    const r = rimAt(s.angle), dx = Math.cos(s.angle) * r - s.x, dy = Math.sin(s.angle) * r - s.y;
     const d = Math.hypot(dx, dy), step = s.speed * dt;
-    if (d <= step + 4) { s.done = true; feedGround(s.angle, s.gain); if (s.border || s.life) game.flares.push({ angle: s.angle, life: 1, pale: s.life }); }
+    if (d <= step + 4) { s.done = true; feedGround(s.angle, s.gain); }
     else { s.x += dx / d * step; s.y += dy / d * step; }
   }
   game.seeds = game.seeds.filter(s => !s.done);
 }
 
-// A chain of explosions can make hundreds of them in one moment, all over each other. Only an even part of them is kept to look at.
-const MOST = { bits: 240, blasts: 24 }, BIG = ['quake', 'tremor', 'echo'];
-const thin = (list, most, keep = () => false) => {
-  const step = Math.ceil(list.length / most);
-  return step < 2 ? list : list.filter((x, i) => i % step === 0 || keep(x));
-};
-
 function moveBits(dt) {
-  game.bits = thin(game.bits, MOST.bits);
-  game.blasts = thin(game.blasts, MOST.blasts, b => BIG.includes(b.kind));
-  for (const b of game.bits) {
-    b.x += b.vx * dt; b.y += b.vy * dt; b.turn += dt * 2; b.life -= dt * b.fade;
-  }
+  if (game.bits.length > 260) game.bits = game.bits.slice(-260);
+  for (const b of game.bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.turn += dt * 2; b.life -= dt * b.fade; }
   game.bits = game.bits.filter(b => b.life > 0);
   for (const b of game.pops) b.life -= dt * 4.5;
   game.pops = game.pops.filter(b => b.life > 0);
-  for (const b of game.blasts) b.life -= dt * (BIG.includes(b.kind) ? 2.6 : 3.5);
-  game.blasts = game.blasts.filter(b => b.life > 0);
-  for (const f of game.flares) f.life -= dt * 2.2;
+  for (const f of game.flares) f.life -= dt * 3;
   game.flares = game.flares.filter(f => f.life > 0);
-  for (const s of game.sparks) { s.life -= dt * 3; if (s.to.hp > 0) { s.tx = s.to.x; s.ty = s.to.y; } }
-  game.sparks = game.sparks.filter(s => s.life > 0);
+  for (const r of game.rings) r.r += r.speed * dt;
+  game.rings = game.rings.filter(r => r.r < r.far);
+  for (const f of game.flying) if ((f.time += dt / 0.85) >= 1) game.lit[f.part] = 1.0001;
+  game.flying = game.flying.filter(f => f.time < 1);
+  game.lit = game.lit.map(k => k > 1 ? k + dt : k);   // above 1: seconds since it lit up
+  game.call = Math.max(0, game.call - dt * 1.7);
+}
+
+function moveCamera(dt) {   // at home it stays with the ground, outside it follows you
+  const p = game.player, k = game.state === 'over' || game.state === 'won' ? 0 : p.home ? 0.22 : 1, ease = 1 - Math.exp(-(k === 1 ? 5 : 4) * dt);
+  cam.x += (p.x * k - cam.x) * ease;
+  cam.y += (p.y * k - cam.y) * ease;
 }
 
 function update(dt) {
@@ -1039,71 +602,75 @@ function update(dt) {
   game.clock += dt;
   shapeGround(dt);
   moveBits(dt);
-  if (game.state !== 'over') moveCracks(dt);
-  game.bar += (waveLeft() - game.bar) * (1 - Math.exp(-12 * dt));
+  moveCamera(dt);
 
-  if (game.state === 'over') {
-    game.overTime += dt;
-    keepOnGround(game.player);
-    game.player.size = Math.max(0, 1 - game.overTime * 2.5);
-    return;
-  }
-
-  if (game.state === 'choose') { game.chooseTime += dt; return; }
-  if (game.state === 'won') {   // walk to the middle, clear of the words
-    const p = game.player, ease = 1 - Math.exp(-5 * dt);
-    game.wonTime += dt;
-    p.x += (CX - p.x) * ease; p.y += (CY - p.y) * ease;
+  if (game.state === 'over' || game.state === 'won') {
+    const p = game.player;
+    game.endTime += dt;
+    if (game.state === 'over') p.size = Math.max(0, 1 - game.endTime * 2.5);
+    else { const ease = 1 - Math.exp(-5 * dt); p.x -= p.x * ease; p.y -= p.y * ease; }
     return;
   }
 
   movePlayer(dt);
   if (game.state !== 'play') return;
-
   game.time += dt;
-  game.hint = Math.max(0, game.hint - dt * 1.5);
-  if (game.moments.length && (game.moments[0].time += dt) > CFG.momentTime) game.moments.shift();
-  game.player.safe = Math.max(0, game.player.safe - dt);
+  if (game.line && (game.line.time += dt) > game.line.seconds) game.line = null;
+  if (!game.player.home) { if (!told.has('move')) told.add('move'); }
 
+  moveCarried(dt);
+  pickUp();
+  // The ground can grow over something that lies there. Then it is home too.
+  for (const i of game.items) if (pastRim(i) < -i.r) { i.done = true; deliver(i); }
+  game.items = game.items.filter(i => !i.done);
+
+  if (game.winIn > 0 && (game.winIn -= dt) <= 0) { win(); return; }
   moveEnemies(dt);
-  dryGround(dt);
-  growRoots(dt);
-  layFire(dt);
-  movePulses(dt);
-  burnEnemies(dt);
+  if (game.state !== 'play') return;
   shoot(dt);
   moveShots(dt);
   moveSeeds(dt);
 
-  if (game.player.safe <= 0) {
-    const p = game.player, touch = CFG.player.radius - 4;
-    const e = game.enemies.find(e => !e.frozen && Math.hypot(e.x - p.x, e.y - p.y) < touch + e.radius);
-    if (e) hitPlayer(e);
+  const p = game.player;
+  if (!p.home) {
+    const e = game.enemies.find(e => e.age > 0.4 && Math.hypot(e.x - p.x, e.y - p.y) < CFG.player.radius - 4 + e.radius);
+    if (e) caughtBy(e);
   }
-  if (game.state === 'play') runWave(dt);
+  runPhase(dt);
 }
 
-// ---------- Draw ----------
-function groundPath(k, ox = CX, oy = CY) {   // k: size, pulled toward one point
-  ctx.beginPath();
-  // Curves through the midpoints keep the edge soft.
-  for (let i = 0; i <= N; i++) {
-    const a = (i % N) / N * TAU, b = ((i + 1) % N) / N * TAU;
-    const ra = ground.rim[i % N], rb = ground.rim[(i + 1) % N];
-    const x = ox + (CX + Math.cos(a) * ra - ox) * k, y = oy + (CY + Math.sin(a) * ra - oy) * k;
-    const bx = ox + (CX + Math.cos(b) * rb - ox) * k, by = oy + (CY + Math.sin(b) * rb - oy) * k;
-    const mx = (x + bx) / 2, my = (y + by) / 2;
-    if (i === 0) ctx.moveTo(mx, my); else ctx.quadraticCurveTo(x, y, mx, my);
-  }
-  ctx.closePath();
+// ---------- Draw: the dark and the floor ----------
+// Nothing out there has its own light. You see what is close to you, or close to home.
+function lightAt(x, y) {
+  const p = game.player, w = CFG.world;
+  const you = p.gone > 0 ? 0 : (w.sight - Math.hypot(x - p.x, y - p.y)) / 150;
+  return clamp(Math.max(you, (ground.size + w.homeLight - Math.hypot(x, y)) / 230));
 }
 
-// The red light around the ground. Working it out for every pixel was the slowest thing on screen,
-// so it is painted once, in real screen pixels, and again only when the ground has grown or shrunk a little.
+const onScreen = (x, y, r) => Math.abs(x - cam.x) < view.halfW + r && Math.abs(y - cam.y) < view.halfH + r;
+
+// Pictures painted once, in real screen pixels, and then only copied. Working out light for every pixel is the slowest thing there is.
+let sprites = {}, spritesFor = 0;
+
+function glowPicture(key, reach, inner, color) {
+  if (sprites[key]) return sprites[key];
+  const image = sprites[key] = document.createElement('canvas'), on = image.getContext('2d');
+  image.width = image.height = 2 * Math.ceil(reach * view.scale);
+  on.translate(image.width / 2, image.width / 2);
+  on.scale(view.scale, view.scale);
+  const fade = on.createRadialGradient(0, 0, inner, 0, 0, reach);
+  fade.addColorStop(0, `rgba(${color}, 1)`);
+  fade.addColorStop(0.5, `rgba(${color}, 0.35)`);
+  fade.addColorStop(1, `rgba(${color}, 0)`);
+  on.fillStyle = fade;
+  on.fillRect(-reach, -reach, reach * 2, reach * 2);
+  return image;
+}
+
 let light = { image: null, size: -99, scale: 0 };
-function lightPicture() {
+function lightPicture() {   // the red light around home, painted again only when the ground has changed a little
   if (light.scale === view.scale && Math.abs(light.size - ground.size) < 14) return light.image;
-  const size = ground.size, reach = size + 330, image = light.image || document.createElement('canvas'), on = image.getContext('2d');
+  const size = ground.size, reach = size + CFG.world.homeLight, image = light.image || document.createElement('canvas'), on = image.getContext('2d');
   light = { image, size, scale: view.scale };
   image.width = image.height = 2 * Math.ceil(reach * view.scale);
   on.translate(image.width / 2, image.width / 2);
@@ -1116,76 +683,292 @@ function lightPicture() {
   return image;
 }
 
+// Copies a picture to whole screen pixels, which is much cheaper than between them.
+let off = { x: CX, y: CY };   // where the middle of the world is on the screen
+function stampAt(image, x, y) {
+  const k = view.scale, half = image.width / 2;
+  ctx.drawImage(image, (Math.round((x + off.x) * k + view.x - half) - view.x) / k - off.x, (Math.round((y + off.y) * k + view.y - half) - view.y) / k - off.y, image.width / k, image.width / k);
+}
+
+// The floor is the same everywhere you come back to: each cell always makes the same stones.
+const CELL = 118;
+const dice = (x, y, n) => { const v = Math.sin(x * 127.1 + y * 311.7 + n * 74.7) * 43758.5453; return v - Math.floor(v); };
+
+function drawFloor() {
+  const see = CFG.world.sight, p = game.player;
+  const near = (cx, cy, reach) => {
+    for (let i = Math.floor((cx - reach) / CELL); i <= (cx + reach) / CELL; i++) for (let j = Math.floor((cy - reach) / CELL); j <= (cy + reach) / CELL; j++) stone(i, j);
+  };
+  const done = new Set();
+  const stone = (i, j) => {
+    const key = i * 4096 + j;
+    if (done.has(key)) return;
+    done.add(key);
+    const x = (i + 0.15 + dice(i, j, 1) * 0.7) * CELL, y = (j + 0.15 + dice(i, j, 2) * 0.7) * CELL, far = Math.hypot(x, y);
+    const a = lightAt(x, y);
+    if (a <= 0.02 || far < ground.size * 1.13 + 20 || far > CFG.world.radius + 30 || !onScreen(x, y, 40)) return;
+    const kind = dice(i, j, 3), size = 5 + dice(i, j, 4) ** 3 * 26, turn = dice(i, j, 5) * TAU;
+    ctx.globalAlpha = a * 0.85;
+    ctx.beginPath();
+    if (kind < 0.62) {   // a stone
+      for (let n = 0; n < 5; n++) { const b = turn + n * TAU / 5, r = size * (0.7 + dice(i, j, 6 + n) * 0.5); ctx.lineTo(x + Math.cos(b) * r, y + Math.sin(b) * r * 0.8); }
+      ctx.closePath();
+      ctx.fillStyle = COLOR.stone;
+      ctx.fill();
+    } else {   // a ripple of sand
+      ctx.arc(x, y + 60, 74, -1.9 - dice(i, j, 6) * 0.3, -1.3 + dice(i, j, 7) * 0.4);
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = COLOR.stone;
+      ctx.stroke();
+    }
+  };
+  if (Math.hypot(cam.x, cam.y) < 1500) near(0, 0, ground.size + CFG.world.homeLight);
+  if (p.gone <= 0) near(p.x, p.y, see);
+  const far = Math.hypot(p.x, p.y);
+  if (far > CFG.world.radius - see) {   // the end of the world: a wall of rocks
+    const a = Math.atan2(p.y, p.x), R = CFG.world.radius + 60, gap = 0.024;
+    ctx.fillStyle = COLOR.stone;
+    for (let i = Math.floor((a - 0.17) / gap); i <= (a + 0.17) / gap; i++) {
+      const b = i * gap, x = Math.cos(b) * R, y = Math.sin(b) * R, r = 34 + dice(i, 7, 1) * 22;
+      ctx.globalAlpha = lightAt(x * 0.985, y * 0.985);
+      ctx.beginPath();
+      for (let n = 0; n < 6; n++) { const c = n * TAU / 6 + dice(i, 7, 2), k = r * (0.8 + dice(i, n, 3) * 0.4); ctx.lineTo(x + Math.cos(c) * k, y + Math.sin(c) * k); }
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---------- Draw: home ----------
+function groundPath(k) {
+  ctx.beginPath();
+  // Curves through the midpoints keep the edge soft.
+  for (let i = 0; i <= N; i++) {
+    const a = (i % N) / N * TAU, b = ((i + 1) % N) / N * TAU, ra = ground.rim[i % N] * k, rb = ground.rim[(i + 1) % N] * k;
+    const x = Math.cos(a) * ra, y = Math.sin(a) * ra, mx = (x + Math.cos(b) * rb) / 2, my = (y + Math.sin(b) * rb) / 2;
+    if (i === 0) ctx.moveTo(mx, my); else ctx.quadraticCurveTo(x, y, mx, my);
+  }
+  ctx.closePath();
+}
+
 function drawGround() {
-  if (ground.size < 1) return;
+  if (ground.size < 1 || !onScreen(0, 0, ground.size * 1.2 + CFG.world.homeLight)) return;
   if (game.state !== 'won') {   // there the ground covers the whole screen
-    ctx.globalAlpha = 0.30 + ground.glow * 0.12;
-    stampAt(lightPicture(), CX, CY);
+    ctx.globalAlpha = 0.30 + ground.glow * 0.12 + game.call * 0.14;
+    stampAt(lightPicture(), 0, 0);
     ctx.globalAlpha = 1;
   }
-
   groundPath(1);
   ctx.fillStyle = COLOR.ground;
   ctx.fill();
   ctx.lineWidth = 5 + ground.glow * 5;
   ctx.strokeStyle = COLOR.rim;
-  if (game.has.ring) { ctx.strokeStyle = COLOR.fire; ctx.lineWidth += 7; }
   ctx.stroke();
-  const dry = Math.min(1, Math.max(0, ...game.cracks.map(c => c.k)));
-  ctx.globalAlpha = dry ** 5 * 0.4;   // the bright edge goes dull only when the drying gets there
-  ctx.strokeStyle = COLOR.clay;
-  ctx.stroke();
-  ctx.globalAlpha = 1;
-
   ctx.lineWidth = 3;
   ctx.strokeStyle = COLOR.line;
-  ctx.globalAlpha = 1 - dry * 0.75;   // the soft rings step back, so only cracks read as cracks
   for (const k of [0.82, 0.62, 0.41, 0.2]) { groundPath(k); ctx.stroke(); }
-  ctx.globalAlpha = 1;
-  if (game.state === 'play' && smallGround()) {   // SECOND LIFE: a small ground beats like a heart
-    ctx.strokeStyle = COLOR.bone;
-    for (const late of [0, 0.22]) {
-      const t = (game.clock * 1.1 + 1 - late) % 1;
-      groundPath(1 + 0.6 * t);
-      ctx.globalAlpha = (1 - t) ** 1.5 * 0.9;
-      ctx.lineWidth = 16 - t * 12;
-      ctx.stroke();
-    }
-  }
-  if (game.state === 'play' && game.has.overflow && ground.goal >= groundMax() - 0.01) drawReady();
   ctx.lineCap = 'round';
-  for (const f of game.flares) {   // the edge flares where a BORDERLAND or SECOND LIFE kill lands
+  for (const f of game.flares) {   // the edge flashes where it was just bitten
     ctx.beginPath();
-    for (let i = -6; i <= 6; i++) { const a = f.angle + i * 0.045, d = rimAt(a); ctx.lineTo(CX + Math.cos(a) * d, CY + Math.sin(a) * d); }
-    ctx.strokeStyle = f.pale ? COLOR.bone : COLOR.fire;
+    for (let i = -6; i <= 6; i++) { const a = f.angle + i * (f.big ? 0.05 : 0.028), d = rimAt(a); ctx.lineTo(Math.cos(a) * d, Math.sin(a) * d); }
+    ctx.strokeStyle = COLOR.bone;
     ctx.globalAlpha = f.life;
-    ctx.lineWidth = 8 + f.life * 18;
+    ctx.lineWidth = 5 + f.life * (f.big ? 20 : 11);
+    ctx.stroke();
+  }
+  const p = game.player;
+  if (game.phase === 'wave' && p.home && p.gone <= 0 && game.state === 'play') {   // how far your gun reaches
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, CFG.gun.range + 14, 0, TAU);
+    ctx.globalAlpha = 0.2;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = COLOR.bone;
     ctx.stroke();
   }
   ctx.globalAlpha = 1;
 }
 
-// OVERFLOW is ready: teeth stand out all around the edge. After a wave they are gone and grow back in a second.
-function drawReady() {
-  const k = Math.min(1, Math.max(0, 1 - game.pulseIn / CFG.overflow.again)), full = k >= 1, teeth = 30;
-  const tall = full ? 30 + 5 * Math.sin(game.clock * 7) : 20 * k;
-  ctx.beginPath();
-  for (let i = 0; i < teeth; i++) {
-    const a = i / teeth * TAU + game.clock * 0.12, r = rimAt(a) + 7, w = 15 / r;
-    ctx.moveTo(CX + Math.cos(a - w) * r, CY + Math.sin(a - w) * r);
-    ctx.lineTo(CX + Math.cos(a) * (r + tall), CY + Math.sin(a) * (r + tall));
-    ctx.lineTo(CX + Math.cos(a + w) * r, CY + Math.sin(a + w) * r);
-    ctx.closePath();
+function drawRings() {   // home calls: rings run out from it over the whole world
+  for (const r of game.rings) {
+    ctx.beginPath();
+    ctx.arc(0, 0, r.r, 0, TAU);
+    ctx.globalAlpha = 0.75 * (1 - r.r / r.far);
+    ctx.lineWidth = r.gold ? 14 : 9;
+    ctx.strokeStyle = r.gold ? COLOR.gold : COLOR.rim;
+    ctx.stroke();
   }
-  ctx.fillStyle = COLOR.fire;
-  ctx.globalAlpha = full ? 1 : 0.35;
+  ctx.globalAlpha = 1;
+}
+
+// ---------- Draw: things to carry ----------
+// The Red Crown, as the kings of the north wore it, in a box from -1 to 1. Four red parts and a gold wire that curls.
+const CROWN = [
+  [[-0.72, 1], [-0.2, 1], [0.02, 0.56], [-0.8, 0.56]],
+  [[-0.1, 1], [0.5, 1], [0.6, 0.56], [0.12, 0.56]],
+  [[-0.82, 0.48], [0.06, 0.48], [-0.16, 0.12], [0.02, -0.12], [-0.62, -0.06], [-1, -0.22]],
+  [[0.16, 0.48], [0.62, 0.48], [0.72, 0], [1, -1], [0.7, -1], [0.46, -0.32], [0.3, -0.12], [0.12, -0.12], [-0.06, 0.12]],
+  null,
+];
+const WIRE = Array.from({ length: 26 }, (_, i) => {   // from the front of the crown up, then curling in
+  const t = i / 25;
+  if (t < 0.45) { const k = t / 0.45; return [0.1 - 0.62 * k, -0.2 - 0.52 * k ** 0.8]; }
+  const k = (t - 0.45) / 0.55, a = 0.5 + k * 5.2, r = 0.25 * (1 - k * 0.72);
+  return [-0.74 + Math.cos(a) * r, -0.84 + Math.sin(a) * r];
+});
+const MIDDLE = CROWN.map(p => { const l = p || WIRE; return [0, 1].map(n => (Math.min(...l.map(q => q[n])) + Math.max(...l.map(q => q[n]))) / 2); });
+
+function crownPart(part, x, y, r, color, wire = r * 0.13) {
+  ctx.beginPath();
+  for (const [px, py] of CROWN[part] || WIRE) ctx.lineTo(x + px * r, y + py * r);
+  if (CROWN[part]) { ctx.closePath(); ctx.fillStyle = color; ctx.fill(); return; }
+  ctx.lineWidth = wire;
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.strokeStyle = color;
+  ctx.stroke();
+}
+
+function drawPiece(part, x, y, r) {   // one part alone, big, with a gold edge
+  const [mx, my] = MIDDLE[part], cx = x - mx * r, cy = y - my * r;
+  if (CROWN[part]) {
+    crownPart(part, cx, cy, r, COLOR.rim);
+    ctx.lineWidth = 6;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = COLOR.gold;
+    ctx.stroke();
+  } else { crownPart(part, cx, cy, r, COLOR.dark, 17); crownPart(part, cx, cy, r, COLOR.gold, 10); }
+}
+
+function drawCrown(x, y, r) {   // the whole crown, found parts lit
+  for (let part = 0; part < 5; part++) {
+    const k = game.lit[part], fresh = k > 1 ? Math.max(0, 1 - (k - 1) * 1.4) : 0;
+    ctx.globalAlpha = k ? 1 : 0.24;
+    crownPart(part, x, y, r * (1 + fresh * 0.12), fresh > 0.5 ? COLOR.bone : !k ? COLOR.bone : CROWN[part] ? COLOR.rim : COLOR.gold);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawItem(i, alpha = lightAt(i.x, i.y)) {
+  if (alpha <= 0.01 || !onScreen(i.x, i.y, 120)) return;
+  if (i.kind === 'crown') {
+    ctx.globalAlpha = alpha * (0.5 + 0.12 * Math.sin(game.clock * 3 + i.part));
+    stampAt(glowPicture('gold', 120, 8, '255, 165, 58'), i.x, i.y);
+    ctx.globalAlpha = alpha;
+    drawPiece(i.part, i.x, i.y, 66);
+  } else {
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    for (let n = 0; n < 7; n++) { const a = n * TAU / 7 + i.part, r = i.r * (1 + 0.22 * Math.sin(n * 2.6 + i.part)); ctx.lineTo(i.x + Math.cos(a) * r, i.y + Math.sin(a) * r); }
+    ctx.closePath();
+    ctx.fillStyle = COLOR.clay;
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = COLOR.rim;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawCarried() {
+  const p = game.player;
+  if (!game.carried.length) return;
+  ctx.beginPath();
+  ctx.moveTo(p.x, p.y);
+  for (const i of game.carried) ctx.lineTo(i.x, i.y);
+  ctx.lineWidth = 4;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = COLOR.stone;
+  ctx.stroke();
+  for (const i of game.carried) drawItem(i, 1);
+}
+
+function glints() {   // which pieces show their direction now: the nearest one, and every other one that is not too far
+  const p = game.player;
+  const list = game.items.filter(i => i.kind === 'crown').map(i => ({ i, d: Math.hypot(i.x - p.x, i.y - p.y) })).sort((a, b) => a.d - b.d);
+  return list.filter((g, n) => n === 0 || g.d < CFG.crown.glint);
+}
+
+function star(x, y, r, turn) {
+  ctx.beginPath();
+  for (let n = 0; n < 8; n++) { const a = turn + n * TAU / 8, k = n % 2 ? r * 0.2 : r; ctx.lineTo(x + Math.cos(a) * k, y + Math.sin(a) * k); }
+  ctx.closePath();
   ctx.fill();
+}
+
+function drawGlints() {
+  const p = game.player;
+  if (p.gone > 0 || (game.phase === 'wave' && p.home)) return;
+  ctx.fillStyle = COLOR.gold;
+  for (const { i, d } of glints()) {
+    if (d < CFG.world.sight - 20) continue;   // you can see it
+    const near = clamp(1 - (d - 400) / 2200), blink = 0.65 + 0.35 * Math.sin(game.clock * (2.5 + near * 4) + i.part * 2);
+    const from = p.home ? { x: 0, y: 0 } : p, a = Math.atan2(i.y - from.y, i.x - from.x), r = p.home ? rimAt(a) + 48 : 300;   // at home it stands just outside the edge
+    const x = from.x + Math.cos(a) * r, y = from.y + Math.sin(a) * r;
+    ctx.globalAlpha = (0.5 + near * 0.5) * blink;
+    star(x, y, 17 + near * 19, game.clock * 0.6);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---------- Draw: enemies, shots, you ----------
+const SHAPES = {
+  normal: [[1.3, 0], [-0.85, 1.15], [-0.35, 0], [-0.85, -1.15]],
+  fast:   [[2.9, 0], [-1.9, 0.55], [-1.9, -0.55]],
+  heavy:  [0, 1, 2, 3, 4, 5].map(i => [Math.cos(i * TAU / 6), Math.sin(i * TAU / 6)]),
+};
+
+function enemyPath(shape, r, on = ctx) {
+  on.beginPath();
+  for (const [x, y] of shape) on.lineTo(x * r, y * r);
+  on.closePath();
+}
+
+// A crowd is the most expensive thing on screen. So each look is painted once, in real screen
+// pixels, and then only copied: 72 directions, and a few sizes for the core.
+const TURNS = 72, CORES = { normal: 4, fast: 3, heavy: 12 };
+
+// look: '' as it is, 'aim' you are shooting at it, 'hit' it was just hurt.
+function enemyPicture(type, look, core, turn) {
+  const key = type + look + core + '/' + turn;
+  if (sprites[key]) return sprites[key];
+  const image = sprites[key] = document.createElement('canvas'), on = image.getContext('2d'), r = CFG.enemy[type].radius * (look === 'hit' ? 1.18 : 1);
+  image.width = image.height = 2 * Math.ceil((r * (type === 'fast' ? 2.9 : 1.5) + 12) * view.scale);
+  on.translate(image.width / 2, image.width / 2);
+  on.scale(view.scale, view.scale);
+  on.rotate(turn / TURNS * TAU);
+  on.lineJoin = 'round';
+  enemyPath(SHAPES[type], r, on);
+  on.fillStyle = look === 'hit' ? COLOR.bone : COLOR.dark;
+  on.fill();
+  on.lineWidth = type === 'heavy' ? 9 : 5;
+  on.strokeStyle = look === 'aim' ? COLOR.bone : COLOR.rim;
+  on.stroke();
+  if (core) {   // the red core is the health it has left
+    if (type === 'normal') on.translate(-r * 0.06, 0);
+    enemyPath(SHAPES[type], r * (type === 'heavy' ? 0.62 : 0.6) * core / CORES[type], on);
+    on.fillStyle = COLOR.rim;
+    on.fill();
+  }
+  return image;
+}
+
+function drawEnemy(e) {
+  let alpha = lightAt(e.x, e.y) * clamp(e.age * 2.5);   // steps out of the dark
+  if (game.state === 'over') alpha *= Math.max(0, 1 - game.endTime * 1.6);
+  if (alpha <= 0 || !onScreen(e.x, e.y, 90)) return;
+  const look = e.flash > 0 ? 'hit' : e.aimed > 0 ? 'aim' : '', core = Math.ceil(CORES[e.type] * clamp(e.hp / e.hpMax));
+  const all = e.type === 'heavy' ? TURNS / 6 : TURNS;   // a hexagon looks the same after a sixth of a turn
+  const jump = e.lunge * e.radius * 0.6;   // it throws itself at the edge with every bite
+  ctx.globalAlpha = alpha;
+  stampAt(enemyPicture(e.type, look, core, ((Math.round(e.face / TAU * TURNS) % all) + all) % all), e.x + Math.cos(e.face) * jump, e.y + Math.sin(e.face) * jump);
   ctx.globalAlpha = 1;
 }
 
 function drawBits() {
   for (const b of game.pops) {   // the body of a killed enemy bursts open
-    const t = 1 - b.life, r = CFG.enemy[b.type].radius * (1.1 + t * 1.1);
+    const t = 1 - b.life, r = CFG.enemy[b.type].radius * (1.1 + t * 1.3);
     ctx.save();
     ctx.globalAlpha = b.life;
     ctx.translate(b.x, b.y);
@@ -1199,430 +982,99 @@ function drawBits() {
     ctx.restore();
   }
   for (const b of game.bits) {
-    ctx.save();
+    if (!onScreen(b.x, b.y, 20)) continue;
+    const s = b.size * (0.4 + b.life * 0.6), c = Math.cos(b.turn) * s / 2, n = Math.sin(b.turn) * s / 2;
     ctx.globalAlpha = Math.min(1, b.life * 1.4);
-    ctx.translate(b.x, b.y);
-    ctx.rotate(b.turn);
     ctx.fillStyle = b.color;
-    const s = b.size * (0.4 + b.life * 0.6);
-    ctx.fillRect(-s / 2, -s / 2, s, s);
-    ctx.restore();
-  }
-}
-
-function drawDry() {
-  for (const c of game.cracks) {
-    if (c.k <= 0) continue;
-    // A light clay fade spreads out from the feet. A few faint layers make its front soft.
-    const k = Math.min(1, c.k);
-    ctx.fillStyle = COLOR.clay;
-    ctx.globalAlpha = 0.032 + 0.042 * k;
-    for (let j = 0; j < 6; j++) { groundPath(k * (1 - j * 0.09 * (1 - k ** 4)), c.x, c.y); ctx.fill(); }
-
-    ctx.save();
-    groundPath(1);
-    ctx.clip();
-    ctx.globalAlpha = 0.9;
-    ctx.strokeStyle = COLOR.crack;
-    ctx.lineCap = ctx.lineJoin = 'round';
-    CRACK_WIDTHS.forEach((width, w) => {   // one path per width keeps this cheap
-      ctx.beginPath();
-      for (const line of c.lines) {
-        const p = line.points;
-        if (line.width !== w || p[0].k >= c.k) continue;
-        ctx.moveTo(p[0].x, p[0].y);
-        // A crack that stops draws its second half thinner, below.
-        for (let i = 1; i < (line.stops ? Math.ceil(p.length / 2) : p.length); i++) if (!crackTo(p[i - 1], p[i], c.k)) break;
-      }
-      ctx.lineWidth = width;
-      ctx.stroke();
-    });
     ctx.beginPath();
-    for (const { points: p, stops } of c.lines) {
-      const half = Math.max(1, Math.ceil(p.length / 2));
-      if (!stops || p[half - 1].k >= c.k) continue;
-      ctx.moveTo(p[half - 1].x, p[half - 1].y);
-      for (let i = half; i < p.length; i++) if (!crackTo(p[i - 1], p[i], c.k)) break;
-    }
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-    ctx.restore();
-  }
-  ctx.globalAlpha = 1;
-}
-
-// Draws one piece as far as the crack has grown. False when it stops inside this piece.
-function crackTo(a, b, k) {
-  const part = b.k > a.k ? Math.min(1, (k - a.k) / (b.k - a.k)) : 1;
-  ctx.lineTo(a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part);
-  return part === 1;
-}
-
-// Adds one flame to the path. Many flames are one fill, which keeps big fires cheap.
-function flame(x, y, size, lean = 0.12 * Math.sin(game.clock * 9 + x), on = ctx) {
-  const at = (a, b) => [x + a * size, y + b * size];
-  on.moveTo(...at(0.1 + lean, -1.15));   // the tall tongue
-  on.bezierCurveTo(...at(0.05, -0.6), ...at(0.62, -0.45), ...at(0.52, 0.1));
-  on.bezierCurveTo(...at(0.45, 0.6), ...at(-0.5, 0.6), ...at(-0.54, 0.05));
-  on.quadraticCurveTo(...at(-0.6, -0.3), ...at(-0.42 + lean, -0.62));   // the small one
-  on.quadraticCurveTo(...at(-0.36, -0.3), ...at(-0.2, -0.28));
-  on.quadraticCurveTo(...at(-0.16, -0.75), ...at(0.1 + lean, -1.15));
-}
-
-function zigzag(x, y, points, inner, outer) {
-  ctx.beginPath();
-  for (let i = 0; i < points * 2; i++) {
-    const a = i / points * Math.PI, d = i % 2 ? inner : outer;
-    ctx.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d);
-  }
-  ctx.closePath();
-}
-
-function drawFire() {
-  // Fire that lies on the ground is dark and low, so you and the enemies stand out on it.
-  ctx.fillStyle = COLOR.ember;
-  for (const f of game.fires) {
-    const k = f.life / f.full;
-    if (f.wild) {   // WILDFIRE: a patch of tall flames
-      ctx.globalAlpha = Math.min(1, k * 2.5);
-      stampAt(wildPicture(Math.round(f.radius), Math.floor(game.clock * 14 + f.x) % FRAMES), f.x, f.y);
-      continue;
-    }
-    ctx.beginPath();
-    ctx.globalAlpha = 0.2 + k * 0.5;
-    flame(f.x, f.y, f.radius * (0.35 + k * 0.45) * (1 + 0.12 * Math.sin(game.clock * 18 + f.x)));
+    ctx.moveTo(b.x + c - n, b.y + n + c); ctx.lineTo(b.x - c - n, b.y - n + c); ctx.lineTo(b.x - c + n, b.y - n - c); ctx.lineTo(b.x + c + n, b.y + n - c);
     ctx.fill();
   }
-  ctx.fillStyle = ctx.strokeStyle = COLOR.fire;
-  ctx.lineJoin = 'round';
-  for (const b of game.blasts) {
-    const size = b.radius * (1 - b.life * b.life);
-    ctx.globalAlpha = b.life;
-    ctx.lineWidth = 3 + b.life * 12;
-    if (b.kind === 'tremor' || b.kind === 'echo') { drawTremor(b, size); continue; }
-    if (b.kind === 'shatter') {   // STUCK: a clay star of splinters flies apart
-      ctx.fillStyle = COLOR.clay;
-      ctx.beginPath();
-      for (let i = 0; i < 10; i++) {
-        const a = i / 10 * TAU + b.x, w = 0.1 * b.life + 0.02;
-        ctx.moveTo(b.x + Math.cos(a) * size, b.y + Math.sin(a) * size);
-        ctx.lineTo(b.x + Math.cos(a - w) * size * 0.55, b.y + Math.sin(a - w) * size * 0.55);
-        ctx.lineTo(b.x + Math.cos(a + w) * size * 0.55, b.y + Math.sin(a + w) * size * 0.55);
-        ctx.closePath();
-      }
-      ctx.fill();
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = COLOR.bone;
-      ctx.stroke();
-      ctx.fillStyle = ctx.strokeStyle = COLOR.fire;
-      continue;
-    }
+  ctx.globalAlpha = 1;
+  for (const s of game.seeds) {
     ctx.beginPath();
-    ctx.arc(b.x, b.y, size, 0, TAU);
-    if (b.kind === 'quake') { ctx.globalAlpha = b.life * 0.35; ctx.fill(); ctx.globalAlpha = b.life; }
-    ctx.lineWidth = b.kind === 'quake' ? 8 + b.life * 22 : 2 + b.life * 9;
-    ctx.stroke();
-  }
-  ctx.lineCap = 'round';
-  for (const f of game.sparks) {   // WILDFIRE: a big flame leaps from one enemy to the next
-    const k = Math.min(1, (1 - f.life) * 2.2), mx = (f.x + f.tx) / 2, my = (f.y + f.ty) / 2 - 50;
-    const at = t => [(1 - t) ** 2 * f.x + 2 * t * (1 - t) * mx + t * t * f.tx, (1 - t) ** 2 * f.y + 2 * t * (1 - t) * my + t * t * f.ty];
-    ctx.globalAlpha = Math.min(1, f.life * 2);
-    ctx.lineWidth = 11;
-    ctx.beginPath();
-    for (let t = 0; t <= 1; t += 0.2) ctx.lineTo(...at(t * k));
-    ctx.stroke();
-    ctx.beginPath();
-    flame(...at(k), 34);
+    ctx.arc(s.x, s.y, 12, 0, TAU);
+    ctx.fillStyle = COLOR.rim;
     ctx.fill();
   }
-  for (const w of game.pulses) {   // OVERFLOW: the edge itself runs outward
-    const k = w.out / val(CFG.overflow.reach, game.has.overflow);
-    groundPath(1 + w.out / Math.max(1, ground.size));
-    ctx.globalAlpha = 1 - k * k;
-    ctx.lineWidth = 34 - k * 22;
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-}
-
-// TREMOR: the ground breaks open. Long cracks run out from the feet inside a broken ring, the second time pale and wider.
-function drawTremor(b, size) {
-  const pale = b.kind === 'echo';
-  ctx.strokeStyle = pale ? COLOR.bone : COLOR.fire;
-  ctx.lineWidth += pale ? 8 : 4;
-  zigzag(b.x, b.y, 18, size * 0.9, size * 1.02);
-  ctx.stroke();
-  ctx.lineWidth *= 0.7;
-  ctx.beginPath();
-  for (let i = 0; i < 7; i++) {
-    const a = i / 7 * TAU + (pale ? 0.45 : 0);
-    for (let n = 0; n <= 5; n++) {
-      const r = size * (0.12 + n * 0.15), t = a + (n % 2 ? 0.1 : -0.1);
-      if (n) ctx.lineTo(b.x + Math.cos(t) * r, b.y + Math.sin(t) * r); else ctx.moveTo(b.x + Math.cos(t) * r, b.y + Math.sin(t) * r);
-    }
-  }
-  ctx.stroke();
-  ctx.strokeStyle = COLOR.fire;
-}
-
-// Normal: arrowhead. Fast: small thin needle. Heavy: big six-sided block.
-const SHAPES = {
-  normal: [[1.3, 0], [-0.85, 1.15], [-0.35, 0], [-0.85, -1.15]],
-  fast:   [[2.9, 0], [-1.9, 0.55], [-1.9, -0.55]],
-  heavy:  [0, 1, 2, 3, 4, 5].map(i => [Math.cos(i * TAU / 6), Math.sin(i * TAU / 6)]),
-};
-const BLOCK = [0.95, 1.2, 0.9, 1.15, 1, 1.25, 0.9, 1.1, 1].map((k, i) => [Math.cos(i * TAU / 9) * k, Math.sin(i * TAU / 9) * k]);   // the lump of clay around a frozen enemy
-
-function enemyPath(shape, r, on = ctx) {
-  on.beginPath();
-  for (const [x, y] of shape) on.lineTo(x * r, y * r);
-  on.closePath();
-}
-
-// A crowd is the most expensive thing on screen. So each look is painted once, in real screen
-// pixels, and then only copied: 72 directions, and a few sizes for the core.
-const TURNS = 72, CORES = { normal: 4, fast: 3, heavy: 12 };
-
-// look: '' as it is, 'aim' you are shooting at it, 'hit' it was just hurt, 'stuck' and 'stuckhit' inside a lump of clay.
-function enemyPicture(type, look, core, turn) {
-  const key = type + look + core + '/' + turn;
-  if (sprites[key]) return sprites[key];
-  const image = sprites[key] = document.createElement('canvas'), on = image.getContext('2d');
-  const hit = look.endsWith('hit'), stuck = look.startsWith('stuck'), r = CFG.enemy[type].radius * (hit && !stuck ? 1.18 : 1), block = r * 1.35 + 12;
-  image.width = image.height = 2 * Math.ceil((Math.max(r * (type === 'fast' ? 2.9 : 1.5), stuck ? block * 1.25 : 0) + 12) * view.scale);
-  on.translate(image.width / 2, image.width / 2);
-  on.scale(view.scale, view.scale);
-  on.rotate(turn / TURNS * TAU);
-  on.lineJoin = 'round';
-  if (stuck) {
-    enemyPath(BLOCK, block, on);
-    on.fillStyle = hit ? COLOR.bone : COLOR.clay;
-    on.fill();
-    on.lineWidth = 5;
-    on.strokeStyle = COLOR.bone;
-    on.stroke();
-  }
-  enemyPath(SHAPES[type], stuck ? r * 0.85 : r, on);
-  on.fillStyle = hit && !stuck ? COLOR.bone : COLOR.dark;
-  on.fill();
-  on.lineWidth = type === 'heavy' ? 9 : 5;
-  on.strokeStyle = look === 'aim' ? COLOR.bone : stuck ? COLOR.crack : COLOR.rim;
-  on.stroke();
-  if (core) {   // the red core is the health it has left
-    if (type === 'normal') on.translate(-r * 0.06, 0);
-    enemyPath(SHAPES[type], r * (type === 'heavy' ? 0.62 : 0.6) * core / CORES[type], on);
-    on.fillStyle = COLOR.rim;
-    on.fill();
-  }
-  return image;
-}
-
-// Copies a picture to whole screen pixels, which is much cheaper than between them.
-function stampAt(image, x, y) {
-  const k = view.scale, half = image.width / 2;
-  ctx.drawImage(image, (Math.round(x * k + view.x - half) - view.x) / k, (Math.round(y * k + view.y - half) - view.y) / k, image.width / k, image.width / k);
-}
-
-function drawEnemy(e) {
-  const far = Math.hypot(e.x - CX, e.y - CY);
-  let alpha = Math.min(1, Math.max(0, (CFG.spawnDistance - far) / 260));   // steps out of the dark
-  if (game.state === 'over') alpha *= Math.max(0, 1 - game.overTime * 1.6);
-  if (alpha <= 0) return;
-  const stuck = e.frozen > 0, look = (stuck ? 'stuck' : '') + (e.flash > 0 ? 'hit' : !stuck && e.aimed > 0 ? 'aim' : '');
-  const core = stuck ? 0 : Math.ceil(CORES[e.type] * Math.min(1, Math.max(0, e.hp / e.hpMax)));
-  const all = e.type === 'heavy' && !stuck ? TURNS / 6 : TURNS;   // a hexagon looks the same after a sixth of a turn
-  ctx.globalAlpha = alpha;
-  stampAt(enemyPicture(e.type, look, core, ((Math.round(e.face / TAU * TURNS) % all) + all) % all), e.x, e.y);
-  ctx.globalAlpha = 1;
-}
-
-// What your upgrades do to enemies: ripples (QUICKSAND) and flames (WILDFIRE). Each picture is
-// painted once, in real screen pixels, and then only copied. That keeps a crowd of hundreds smooth.
-const FRAMES = 8;
-let sprites = {}, spritesFor = 0;   // painted for this view.scale
-
-function sprite(kind, type, frame) {
-  const key = kind + type + frame;
-  if (sprites[key]) return sprites[key];
-  const image = sprites[key] = document.createElement('canvas'), on = image.getContext('2d');
-  const r = CFG.enemy[type].radius, t = frame / FRAMES * TAU;
-  image.width = image.height = Math.ceil((r * 3 + 40) * view.scale);
-  on.translate(image.width / 2, image.width / 2);
-  on.scale(view.scale, view.scale);
-  on.fillStyle = on.strokeStyle = COLOR.fire;
-  on.beginPath();
-  if (kind === 'flames') {
-    on.globalAlpha = 0.95;
-    for (const i of [-1, 0, 1]) flame(i * r * 0.6, -r * 0.75, (12 + r * 0.4) * (i ? 0.7 : 1) * (1 + 0.2 * Math.sin(t + i * 2)), 0.12 * Math.sin(t + i), on);
-    on.fill();
-  } else {
-    const d = r * 1.35 + 6 + 3 * Math.sin(t);
-    for (const from of [0.5, 0.5 + Math.PI]) { on.moveTo(Math.cos(from) * d, Math.sin(from) * d); on.arc(0, 0, d, from, from + 2.1); }
-    on.globalAlpha = 0.6;
-    on.lineWidth = 3;
-    on.lineCap = 'round';
-    on.stroke();
-  }
-  return image;
-}
-
-function wildPicture(radius, frame) {
-  const key = 'wild' + radius + '/' + frame;
-  if (sprites[key]) return sprites[key];
-  const image = sprites[key] = document.createElement('canvas'), on = image.getContext('2d'), t = frame / FRAMES * TAU;
-  image.width = image.height = 2 * Math.ceil(radius * 1.1 * view.scale);
-  on.translate(image.width / 2, image.width / 2);
-  on.scale(view.scale, view.scale);
-  on.fillStyle = COLOR.ember;
-  on.globalAlpha = 0.3;
-  on.beginPath();
-  on.arc(0, 0, radius, 0, TAU);
-  on.fill();
-  on.globalAlpha = 1;
-  on.beginPath();
-  for (let i = 0; i < 5; i++) {
-    const a = i * 1.257 + 0.4, d = radius * (i ? 0.55 : 0);
-    flame(Math.cos(a) * d, Math.sin(a) * d * 0.8, radius * 0.42 * (1 + 0.25 * Math.sin(t + i * 2)), 0.12 * Math.sin(t + i), on);
-  }
-  on.fill();
-  return image;
-}
-
-function drawOnEnemies() {
-  const stamp = (kind, e, speed) => stampAt(sprite(kind, e.type, Math.floor(game.clock * speed + e.speed) % FRAMES), e.x, e.y);
-  const seen = game.enemies.filter(e => Math.hypot(e.x - CX, e.y - CY) < CFG.spawnDistance - 130);
-  for (const e of seen) if (e.sunk && !e.frozen) stamp('ripples', e, 8);
-  for (const e of seen) if (e.alight > 0) stamp('flames', e, 20);
 }
 
 function drawShots() {
   ctx.lineCap = 'round';
-  // Plain shots are pale. DEEP ROOTS makes them bigger and orange.
-  const draw = (kind, color, width, tail) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.beginPath();
-    for (const s of game.shots) if (!s.piece && !s.shard && kind(s)) { ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - s.vx * tail, s.y - s.vy * tail); }
-    ctx.stroke();
-  };
-  draw(s => !s.hot, COLOR.bone, 8, 0.022);
-  draw(s => s.hot, COLOR.fire, 15, 0.022);
-  // SPLINTER: sharp orange blades. BORDERLAND: big red pieces of the edge.
-  const blades = (kind, shape, r, fill, edge, line) => {
-    ctx.beginPath();
-    for (const s of game.shots) {
-      if (!kind(s)) continue;
-      const v = Math.hypot(s.vx, s.vy), c = s.vx / v * r, n = s.vy / v * r;
-      shape.forEach(([x, y], i) => { const px = s.x + x * c - y * n, py = s.y + x * n + y * c; if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
-      ctx.closePath();
-    }
-    ctx.fillStyle = fill;
-    ctx.fill();
-    if (!line) return;
-    ctx.lineWidth = line;
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = edge;
-    ctx.stroke();
-  };
-  const blade = [[1, 0], [-1.5, 0.42], [-0.9, 0], [-1.5, -0.42]];
-  blades(s => s.piece === 1, blade, 36, COLOR.fire, COLOR.dark, 3);
-  blades(s => s.piece > 1, blade, 26, COLOR.fire, COLOR.dark, 3);
-  blades(s => s.shard, [[1.5, 0], [-0.6, 0.75], [-1.7, 0.1], [-0.7, -0.7]], 28, COLOR.rim, COLOR.bone, 6);
-}
-
-// Six forked roots around the feet. They reach full length when the extra damage starts.
-function drawRoots() {
-  const p = game.player, k = p.root;
-  if (!game.has.roots || k <= 0) return;
-  const full = rooted();
-  ctx.strokeStyle = COLOR.fire;
-  ctx.lineCap = ctx.lineJoin = 'round';
-  ctx.globalAlpha = full ? 1 : 0.55;
-  ctx.lineWidth = full ? 6 : 3;
+  ctx.strokeStyle = COLOR.bone;
+  ctx.lineWidth = 9;
   ctx.beginPath();
-  for (let i = 0; i < 6; i++) {
-    const a = i / 6 * TAU + 0.3, long = (i % 2 ? 62 : 78) * k;
-    const at = (r, turn) => [p.x + Math.cos(a + turn) * r, p.y + Math.sin(a + turn) * r];
-    ctx.moveTo(p.x, p.y);
-    ctx.lineTo(...at(long * 0.45, 0.22));
-    ctx.lineTo(...at(long * 0.7, -0.04));
-    ctx.lineTo(...at(long, 0.12));
-    ctx.moveTo(...at(long * 0.7, -0.04));
-    ctx.lineTo(...at(long * 0.92, -0.26));
-  }
+  for (const s of game.shots) { ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - s.vx * 0.022, s.y - s.vy * 0.022); }
   ctx.stroke();
-  ctx.globalAlpha = 1;
-}
-
-function drawSeeds() {
-  const big = game.has.harvest ? 2 + game.has.harvest * 2 : 0;   // HARVEST: fatter drops in an orange ring
-  ctx.lineCap = 'round';
-  for (const s of game.seeds) {
-    const r = 9 + big;
-    const a = Math.atan2(CY + Math.sin(s.angle) * rimAt(s.angle) - s.y, CX + Math.cos(s.angle) * rimAt(s.angle) - s.x);
-    if (s.border || s.life) {   // BORDERLAND: a burning tail. SECOND LIFE: a red one
-      ctx.beginPath();
-      ctx.moveTo(s.x, s.y);
-      ctx.lineTo(s.x - Math.cos(a) * 60, s.y - Math.sin(a) * 60);
-      ctx.lineWidth = s.life ? 12 : r * 1.3;
-      ctx.strokeStyle = s.life ? COLOR.rim : COLOR.fire;
-      ctx.stroke();
-    }
-    if (s.life) {   // a heart, so it never looks like you
-      const heart = { alpha: 1, color: COLOR.bone };
-      drawPair('secondLife', s.x, s.y, 24, heart, heart, 0);
-      continue;
-    }
-    ctx.beginPath();
-    ctx.arc(s.x, s.y, r, 0, TAU);
-    ctx.fillStyle = COLOR.rim;
-    ctx.fill();
-    if (big) { ctx.lineWidth = 4; ctx.strokeStyle = COLOR.fire; ctx.stroke(); }
-  }
 }
 
 function drawPlayer() {
   const p = game.player, r = CFG.player.radius * p.size;
   if (r <= 0) return;
-  // A dark disc behind you: nothing you own or fight can swallow you.
+  const x = p.x - Math.cos(p.aim) * p.kick * 5, y = p.y - Math.sin(p.aim) * p.kick * 5;
+  if (p.kick > 0.45) {   // the flash of the gun
+    ctx.fillStyle = COLOR.bone;
+    star(p.x + Math.cos(p.aim) * (r + 14), p.y + Math.sin(p.aim) * (r + 14), 20 * p.kick, p.aim);
+  }
+  // A dark disc behind you: nothing you fight can swallow you.
   ctx.beginPath();
-  ctx.arc(p.x, p.y, r + 9 * p.size, 0, TAU);
+  ctx.arc(x, y, r + 9 * p.size, 0, TAU);
   ctx.fillStyle = COLOR.dark;
   ctx.fill();
-  // Blink while safe after a hit.
-  ctx.globalAlpha = p.safe > 0 && game.state !== 'over' && Math.floor(p.safe * 12) % 2 ? 0.35 : 1;
   ctx.beginPath();
-  ctx.arc(p.x, p.y, r + 1, 0, TAU);
+  ctx.arc(x, y, r + 1, 0, TAU);
   ctx.fillStyle = COLOR.bone;
   ctx.fill();
   ctx.beginPath();
-  ctx.arc(p.x + Math.cos(p.aim) * r * 0.42, p.y + Math.sin(p.aim) * r * 0.42, r * 0.34, 0, TAU);
+  ctx.arc(x + Math.cos(p.aim) * r * 0.42, y + Math.sin(p.aim) * r * 0.42, r * 0.34, 0, TAU);
   ctx.fillStyle = COLOR.dark;
   ctx.fill();
-  if (p.quick && game.state === 'play') {
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, r + 13, 0, TAU);
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = COLOR.fire;
-    ctx.stroke();
+}
+
+// ---------- Draw: signs at the edge of the screen (screen units, 0, 0 is its middle) ----------
+function toEdge(x, y, inset = 0) {   // from the middle of the screen in this direction to its edge
+  const k = Math.min((view.halfW - inset) / Math.max(1e-6, Math.abs(x)), (view.halfH - inset) / Math.max(1e-6, Math.abs(y)));
+  return [x * k, y * k];
+}
+
+const danger = () => game.state !== 'play' ? 0 : game.phase === 'wave' ? 1 : clamp((CFG.warn - game.left) / CFG.warn + (game.left <= CFG.warn ? 0.35 : 0));
+
+function drawEdge() {
+  const p = game.player, far = Math.hypot(cam.x, cam.y), alarm = danger();
+  if (game.state !== 'play' && game.state !== 'pause') return;
+  const seen = Math.abs(cam.x) < view.halfW + ground.size - 60 && Math.abs(cam.y) < view.halfH + ground.size - 60;
+  if (!p.home && !seen) {   // home is that way
+    const [x, y] = toEdge(-cam.x, -cam.y, -30);
+    ctx.globalAlpha = clamp(0.62 - far / 9000 + game.call * 0.5);
+    const image = glowPicture('home' + (game.call > 0.4 ? 'loud' : ''), game.call > 0.4 ? 620 : 470, 20, '255, 60, 50');
+    stampAt(image, x - off.x + CX, y - off.y + CY);
   }
-  const last = game.has.last ? lastStand(ground.goal) : 0;
-  if (last > 0 && game.state === 'play') {   // LAST STAND: spikes grow as the ground shrinks
-    ctx.beginPath();
-    for (let i = 0; i < 12; i++) {
-      const a = i / 12 * TAU + game.clock * (1 + last * 3), from = r + 20, to = from + 5 + last * 20;
-      ctx.moveTo(p.x + Math.cos(a) * from, p.y + Math.sin(a) * from);
-      ctx.lineTo(p.x + Math.cos(a) * to, p.y + Math.sin(a) * to);
+  if (alarm && !p.home && game.call > 0) {   // the whole edge of the screen beats while home calls
+    const deep = 120, w = view.halfW, h = view.halfH;
+    ctx.globalAlpha = game.call * (0.35 + alarm * 0.4);
+    for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[-w, 0, -w + deep, 0, -w, -h, deep, h * 2], [w, 0, w - deep, 0, w - deep, -h, deep, h * 2], [0, -h, 0, -h + deep, -w, -h, w * 2, deep], [0, h, 0, h - deep, -w, h - deep, w * 2, deep]]) {
+      const fade = ctx.createLinearGradient(CX + x0 - off.x, CY + y0 - off.y, CX + x1 - off.x, CY + y1 - off.y);
+      fade.addColorStop(0, 'rgba(255, 50, 40, 0.9)');
+      fade.addColorStop(1, 'rgba(255, 50, 40, 0)');
+      ctx.fillStyle = fade;
+      ctx.fillRect(CX + rx - off.x, CY + ry - off.y, rw, rh);
     }
-    ctx.lineWidth = 5;
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = COLOR.fire;
-    ctx.stroke();
+  }
+  if (p.home && game.phase === 'wave') {   // they are about to bite where the screen ends
+    ctx.fillStyle = COLOR.rim;
+    for (const e of game.enemies) {
+      if (onScreen(e.x, e.y, 0) || pastRim(e) > CFG.world.homeLight) continue;
+      const x = clamp(e.x - cam.x, 30 - view.halfW, view.halfW - 30) + cam.x, y = clamp(e.y - cam.y, 30 - view.halfH, view.halfH - 30) + cam.y, a = Math.atan2(e.y, e.x);
+      ctx.globalAlpha = 0.8;
+      ctx.beginPath();
+      for (const t of [0, 2.4, -2.4]) ctx.lineTo(x + Math.cos(a + t) * 17, y + Math.sin(a + t) * 17);
+      ctx.fill();
+    }
   }
   ctx.globalAlpha = 1;
 }
 
+// ---------- Draw: words ----------
 // outline: a dark border, for words that lie on the ground.
 function text(str, y, size, alpha, color, x = CX, align = 'center', outline = 0) {
   if (alpha <= 0) return;
@@ -1636,211 +1088,34 @@ function text(str, y, size, alpha, color, x = CX, align = 'center', outline = 0)
   ctx.globalAlpha = 1;
 }
 
-// The marks. Each combo is one whole shape inside a circle of radius 1, cut in two: the left half is one
-// upgrade, the right half its partner. The outline and the cut are different in every pair, so only the
-// right two halves fit. Holes are cut by drawing them inside the shape (even-odd).
-const lines = (c, ...points) => { points.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); };
-const hole = (c, x, y, r) => { c.moveTo(x + r, y); c.arc(x, y, r, 0, TAU); c.closePath(); };
-const bar = (c, x1, y1, x2, y2, w) => { const d = Math.hypot(x2 - x1, y2 - y1), nx = -(y2 - y1) / d * w / 2, ny = (x2 - x1) / d * w / 2; lines(c, [x1 + nx, y1 + ny], [x2 + nx, y2 + ny], [x2 - nx, y2 - ny], [x1 - nx, y1 - ny]); };
-const CUTS = {
-  tremor:   [[0.08, -1], [-0.3, -0.42], [0.26, -0.1], [-0.26, 0.4], [0.08, 1]],   // a crack
-  splinter: [[0, -0.86], [0, -0.68], [0.3, -0.42], [0, -0.16], [0, 0.16], [0.3, 0.42], [0, 0.68], [0, 0.86]],
-};
-const along = (c, cut) => cut.forEach(([x, y]) => c.lineTo(x, y));
-const MARKS = {
-  // TREMOR: a disc with a crack through it. Left it splits into roots, right the shock runs outward.
-  roots: c => {
-    c.moveTo(0.08, 1); c.arc(0, 0, 1, Math.PI / 2, Math.PI * 1.5); along(c, CUTS.tremor); c.closePath();
-    lines(c, [0.1, -0.1], [-0.36, -0.09], [-0.74, -0.52], [-0.84, -0.42], [-0.5, -0.02], [-0.98, -0.02], [-0.98, 0.12], [-0.42, 0.1], [-0.66, 0.6], [-0.54, 0.68], [-0.24, 0.1]);
-  },
-  quake: c => {
-    c.moveTo(0.08, -1); c.arc(0, 0, 1, -Math.PI / 2, Math.PI / 2); along(c, CUTS.tremor.slice().reverse()); c.closePath();
-    for (const r of [0.48, 0.76]) { c.moveTo(Math.cos(-0.85) * r, Math.sin(-0.85) * r); c.arc(0, 0, r, -0.85, 0.85); c.arc(0, 0, r - 0.13, 0.85, -0.85, true); c.closePath(); }
-  },
-  // SPLINTER: two bars slot into the head of an arrow.
-  twin: c => { for (const y of [-0.42, 0.42]) lines(c, [-1, y - 0.22], [0, y - 0.22], [0.26, y], [0, y + 0.22], [-1, y + 0.22], [-0.78, y]); },
-  pierce: c => { c.moveTo(1.12, 0); along(c, CUTS.splinter.map(([x, y]) => [x + (x ? 0.06 : 0.02), y])); c.closePath(); },
-  // SECOND LIFE: a heart. Left it is sharp as spikes, right it is a full drop.
-  last: c => {
-    c.moveTo(0, 0.98); lines2(c, [-0.5, 0.52], [-0.62, 0.62], [-0.7, 0.3], [-0.98, 0.3], [-0.88, 0.02], [-1.06, -0.18], [-0.86, -0.34], [-0.88, -0.66], [-0.6, -0.62], [-0.4, -0.88], [-0.2, -0.62], [0, -0.52]);
-    c.lineTo(0, -0.12); c.arc(0, 0.12, 0.24, -Math.PI / 2, Math.PI / 2, false); c.closePath();
-  },
-  harvest: c => {
-    c.moveTo(0, 0.98); c.bezierCurveTo(0.5, 0.55, 1.05, 0.2, 1, -0.3); c.bezierCurveTo(0.96, -0.95, 0.24, -1.02, 0, -0.52);
-    c.lineTo(0, -0.18); c.arc(0, 0.12, 0.3, -Math.PI / 2, Math.PI / 2, false); c.closePath();
-    hole(c, 0.56, -0.38, 0.17);
-  },
-  // BORDERLAND: a ring, the edge of the ground. Left you walk on it, right it runs over.
-  walker: c => {
-    c.moveTo(0, 0.92); c.arc(0, 0, 0.92, Math.PI / 2, Math.PI * 1.5); c.lineTo(0.2, -0.75); c.lineTo(0, -0.58); c.arc(0, 0, 0.58, Math.PI * 1.5, Math.PI / 2, true); c.lineTo(0.2, 0.75); c.closePath();
-    hole(c, -0.16, 0, 0.25);
-  },
-  overflow: c => {
-    c.moveTo(0.06, -0.92); c.arc(0, 0, 0.92, -Math.PI / 2 + 0.07, Math.PI / 2 - 0.07); c.lineTo(0.27, 0.75); c.lineTo(0.06, 0.58); c.arc(0, 0, 0.58, Math.PI / 2 - 0.1, -Math.PI / 2 + 0.1, true); c.lineTo(0.27, -0.75); c.closePath();
-    for (const a of [-0.95, -0.32, 0.32, 0.95]) lines(c, [Math.cos(a - 0.17) * 1, Math.sin(a - 0.17) * 1], [Math.cos(a) * 1.36, Math.sin(a) * 1.36], [Math.cos(a + 0.17) * 1, Math.sin(a + 0.17) * 1]);
-  },
-  // WILDFIRE: one flame. Left it flows, right it bursts.
-  trail: c => {
-    c.moveTo(0.16, -1.1); c.bezierCurveTo(-0.1, -0.55, -0.42, -0.5, -0.46, -0.16); c.bezierCurveTo(-0.62, -0.3, -0.62, -0.5, -0.58, -0.62); c.bezierCurveTo(-1.2, 0, -1.02, 0.95, 0, 0.98);
-    c.bezierCurveTo(-0.42, 0.5, 0.42, 0.25, 0.02, -0.2); c.bezierCurveTo(-0.14, -0.5, 0.1, -0.8, 0.16, -1.1); c.closePath();
-    hole(c, -0.55, 0.36, 0.14);
-  },
-  burst: c => {
-    c.moveTo(0.22, -1.1); lines2(c, [0.38, -0.56], [0.72, -0.78], [0.66, -0.36], [1.08, -0.3], [0.78, 0.04], [1.12, 0.34], [0.76, 0.46], [0.84, 0.88], [0.46, 0.76], [0.06, 0.98]);
-    c.bezierCurveTo(-0.34, 0.5, 0.5, 0.25, 0.1, -0.2); c.bezierCurveTo(-0.06, -0.5, 0.16, -0.8, 0.22, -1.1); c.closePath();
-  },
-  // STUCK: a square block with a square key. Left the sand lies in waves, right a ring of fire holds.
-  sand: c => {
-    lines(c, [-0.95, -0.92], [-0.02, -0.92], [-0.02, -0.32], [0.3, -0.32], [0.3, 0.32], [-0.02, 0.32], [-0.02, 0.92], [-0.95, 0.92]);
-    for (const [y, to] of [[-0.58, -0.16], [0, 0.14], [0.58, -0.16]]) {
-      const wave = n => { const x = -0.82 + (to + 0.82) * n / 10; return [x, y - 0.1 * Math.sin((x + 0.82) * 9)]; }, top = Array.from({ length: 11 }, (_, n) => wave(n));
-      lines(c, ...top.map(([x, v]) => [x, v - 0.075]), ...top.reverse().map(([x, v]) => [x, v + 0.075]));
-    }
-  },
-  ring: c => {
-    lines(c, [0.95, -0.92], [0.02, -0.92], [0.02, -0.38], [0.36, -0.38], [0.36, 0.38], [0.02, 0.38], [0.02, 0.92], [0.95, 0.92], [0.95, 0.6], [0.55, 0.6], [0.55, -0.6], [0.95, -0.6]);
-    c.moveTo(0.86, -0.46); c.quadraticCurveTo(1.16, -0.02, 1.08, 0.2); c.quadraticCurveTo(0.98, 0.5, 0.78, 0.42); c.quadraticCurveTo(0.56, 0.26, 0.72, 0); c.quadraticCurveTo(0.84, -0.16, 0.86, -0.46); c.closePath();
-  },
-  // The stats: whole shapes with no partner.
-  damage: c => { lines(c, [0.95, -0.95], [0.9, -0.38], [-0.2, 0.62], [-0.62, 0.2], [0.38, -0.9]); lines(c, [-0.88, 0.06], [-0.72, -0.1], [0.1, 0.72], [-0.06, 0.88]); lines(c, [-0.62, 0.4], [-0.4, 0.62], [-0.8, 1.02], [-1.02, 0.8]); },
-  rate: c => { for (const x of [-0.95, -0.25, 0.45]) lines(c, [x, -0.7], [x + 0.28, -0.7], [x + 0.68, 0], [x + 0.28, 0.7], [x, 0.7], [x + 0.4, 0]); },
-  range: c => { hole(c, -0.68, 0, 0.27); for (const r of [0.75, 1.18, 1.61]) { const a = 0.62; c.moveTo(-0.68 + Math.cos(-a) * r, Math.sin(-a) * r); c.arc(-0.68, 0, r, -a, a); c.arc(-0.68, 0, r - 0.2, a, -a, true); c.closePath(); } },
-  ground: c => { hole(c, 0, 0, 0.5); for (let i = 0; i < 4; i++) { const a = i / 4 * TAU, q = Math.cos(a), s = Math.sin(a), at = (x, y) => [x * q - y * s, x * s + y * q]; lines(c, at(0.62, -0.34), at(1.05, 0), at(0.62, 0.34)); } },
-};
-function lines2(c, ...points) { for (const [x, y] of points) c.lineTo(x, y); }
+const TOP = { y: 72, r: 46, crown: CX - 62, time: CX + 62 };
 
-// Draws half of a combo's shape. x, y is the middle of the whole shape, apart how far the half is pulled out.
-function drawHalf(id, x, y, r, alpha = 1, color = COLOR.fire, apart = 0) {
-  const side = COMBOS[COMBO_OF[id]].of[0] === id ? -1 : 1;
-  fillMark(id, x + side * apart, y, r, alpha, color);
-}
-
-// One mark alone, in the middle of x, y.
-const drawMark = (id, x, y, r, alpha = 1, color = COLOR.fire) => fillMark(id, COMBO_OF[id] ? x + (COMBOS[COMBO_OF[id]].of[0] === id ? 0.42 : -0.5) * r : x, y, r, alpha, color);
-
-function fillMark(id, x, y, r, alpha, color) {
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.translate(x, y);
-  ctx.scale(r, r);
-  ctx.beginPath();
-  MARKS[id](ctx);
-  ctx.fillStyle = color;
-  ctx.fill('evenodd');
-  ctx.restore();
-}
-
-// Both halves of a combo, each with its own look. A half that is null is not drawn.
-function drawPair(combo, x, y, r, left, right, apart = r * 0.05) {
-  COMBOS[combo].of.forEach((id, i) => { const look = i ? right : left; if (look) drawHalf(id, x, y, r, look.alpha, look.color, apart); });
-}
-const OWN = { alpha: 1, color: COLOR.fire }, FAINT = { alpha: 0.2, color: COLOR.bone };
-
-// What he owns, one group per combo, in the order he took them.
-const groups = () => [...new Set(Object.keys(game.has).map(id => COMBO_OF[id]))];
-
-// Top left, in play and on the choice screen. One place for every pair: his half is bright, the missing one faint while it can still come.
-function drawPlaces(x = 66, y = 62, k = 1, alpha = 1) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(k, k);
-  let at = 0;
-  for (const id of groups()) {
-    const on = active(id), f = game.fired[id], beat = f && !calmMotion ? Math.max(0, 1 - (game.clock - f.at) * 4) : 0;
-    ctx.globalAlpha = alpha;
-    ctx.beginPath();
-    ctx.arc(at, 0, 45, 0, TAU);
-    ctx.fillStyle = on ? COLOR.joint : COLOR.dark;
-    ctx.fill();
-    ctx.lineWidth = 3 + beat * 6;
-    ctx.strokeStyle = on ? COLOR.fire : COLOR.joint;
-    ctx.stroke();
-    const look = up => game.has[up] ? { alpha, color: COLOR.fire } : placesLeft() ? { alpha: alpha * 0.22, color: COLOR.bone } : null;
-    drawPair(id, at, -6, 23 * (1 + beat * 0.25), look(COMBOS[id].of[0]), look(COMBOS[id].of[1]), on ? 0.5 : 2);
-    COMBOS[id].of.forEach((up, i) => { if (game.has[up]) pips(game.has[up], at + (i ? 15 : -15), 27, 2.9, 8, alpha); });
-    at += 102;
-  }
-  at -= 9;
-  for (let i = 0; i < placesLeft(); i++) {
-    ctx.globalAlpha = alpha * 0.4;
-    ctx.beginPath();
-    ctx.arc(at, 0, 24, 0, TAU);
-    ctx.setLineDash([8, 7]);
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = COLOR.bone;
-    ctx.stroke();
-    ctx.setLineDash([]);
-    at += 60;
-  }
-  ctx.restore();
-}
-
-// One dot per level. from: what he had before this card, the new ones are orange.
-function pips(level, x, y, r, gap, alpha = 1, from = level) {
-  for (let i = 0; i < TOP; i++) {
-    ctx.globalAlpha = i < level ? alpha : alpha * 0.28;
-    ctx.fillStyle = i >= from && i < level ? COLOR.fire : COLOR.bone;
-    ctx.beginPath();
-    ctx.arc(x + (i - (TOP - 1) / 2) * gap, y, i >= from && i < level ? r * 1.25 : r, 0, TAU);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-}
-
-// A combo has just switched on: its two halves fly together and lock, then its name. Under the enemies, so it never hides one.
-const JOIN = 0.38;   // seconds until the halves meet
-function drawMoment() {
-  const m = game.moments[0];
-  if (!m || game.state !== 'play') return;
-  if (m.saved) { drawRebirth(m); return; }
-  const c = COMBOS[m.id], left = CFG.momentTime - m.time, alpha = Math.min(1, m.time * 8, left * 2.5), y = 300, r = 150;
-  const go = Math.min(1, m.time / JOIN), after = Math.max(0, m.time - JOIN), pop = calmMotion ? 1 : 1 + 0.22 * Math.max(0, 1 - after * 5) * (go >= 1 ? 1 : 0);
-  if (go >= 1 && !calmMotion && after < 0.7) {   // the clap when they meet
-    ctx.strokeStyle = COLOR.fire;
-    for (const late of [0, 0.12]) {
-      const t = (after - late) / 0.55;
-      if (t <= 0 || t >= 1) continue;
-      ctx.globalAlpha = 1 - t;
-      ctx.lineWidth = 26 * (1 - t) + 3;
-      ctx.beginPath();
-      ctx.arc(CX, y, r + t * 620, 0, TAU);
-      ctx.stroke();
-    }
-  }
-  const color = after < 0.12 && go >= 1 ? COLOR.bone : COLOR.fire, apart = calmMotion ? 0 : (1 - go * go) * 560;
-  ctx.globalAlpha = alpha * 0.8 * go;
-  ctx.beginPath();
-  ctx.arc(CX, y, r * 1.5 * pop, 0, TAU);
+function drawTop() {
+  ctx.globalAlpha = 0.72;   // a dark plate keeps it readable over the ground
   ctx.fillStyle = COLOR.dark;
+  ctx.beginPath();
+  ctx.roundRect(CX - 142, 6, 284, 130, 26);
   ctx.fill();
-  drawPair(m.id, CX, y, r * pop, { alpha, color }, { alpha, color }, apart);
-  if (go < 1) return;
-  text(c.name, y + 300, 140 * pop, Math.min(alpha, after * 8), COLOR.fire, CX, 'center', 18);
-  text(c.line, y + 396, 42, Math.min(alpha, after * 5), COLOR.bone, CX, 'center', 12);
+  drawCrown(TOP.crown, TOP.y, TOP.r);
+  if (game.phase === 'calm') {
+    const s = Math.max(0, Math.ceil(game.left)), late = game.left <= CFG.warn;
+    text(String(s), TOP.y + 3, late ? 74 + game.call * 26 : 64, 1, late ? COLOR.rim : COLOR.bone, TOP.time, 'center', 8);
+  } else {   // how many are left to kill
+    ctx.save();
+    ctx.translate(TOP.time - 38, TOP.y);
+    enemyPath(SHAPES.normal, 21);
+    ctx.fillStyle = COLOR.rim;
+    ctx.fill();
+    ctx.restore();
+    text(String(game.queue.length + game.enemies.length), TOP.y + 3, 58, 1, COLOR.rim, TOP.time + 26, 'center', 8);
+  }
 }
 
-// SECOND LIFE has just saved you: a pale band across the whole screen, a big heart, and rings that run outward.
-function drawRebirth(m) {
-  const left = CFG.momentTime - m.time, open = Math.min(1, m.time * 5, left * 3), y = 400, h = 210 * open;
-  const pop = calmMotion ? 1 : 1 + 0.6 * Math.max(0, 1 - m.time * 4);
-  if (!calmMotion) {
-    ctx.strokeStyle = COLOR.bone;
-    for (const late of [0, 0.18, 0.36]) {
-      const t = (m.time - late) / 0.9;
-      if (t <= 0 || t >= 1) continue;
-      ctx.globalAlpha = (1 - t) * 0.9;
-      ctx.lineWidth = 30 * (1 - t) + 4;
-      ctx.beginPath();
-      ctx.arc(CX, CY, 60 + t * 1050, 0, TAU);
-      ctx.stroke();
-    }
+function drawFlying() {   // a delivered piece flies to its place in the crown
+  for (const f of game.flying) {
+    const k = f.time ** 2 * (3 - 2 * f.time), [mx, my] = MIDDLE[f.part], r = 66 + (TOP.r - 66) * k + Math.sin(k * Math.PI) * 60;
+    drawPiece(f.part, f.x + (TOP.crown + mx * TOP.r - f.x) * k, f.y + (TOP.y + my * TOP.r - f.y) * k - Math.sin(k * Math.PI) * 60, r);
   }
-  ctx.globalAlpha = Math.min(1, open * 1.5);
-  ctx.fillStyle = COLOR.bone;
-  ctx.fillRect(-W, y - h / 2, W * 3, h);
-  const look = { alpha: Math.min(1, open * 1.5), color: COLOR.bone };
-  drawPair('secondLife', CX, y - h / 2 - 90 * pop, 100 * pop, look, look, 2);
-  text('YOU LIVE AGAIN', y + 6, 150 * pop, open * 3 - 2, COLOR.ground);
 }
 
 function shade(alpha) {
@@ -1850,322 +1125,57 @@ function shade(alpha) {
   ctx.globalAlpha = 1;
 }
 
-const num = n => String(Math.round(n * 10) / 10);
-const ten = n => String(Math.round(n * 10));   // damage is shown times 10, so it is always a whole number
+const clockText = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
-// What each stat looks like on screen.
-const STAT_TEXT = { damage: ten, rate: v => num(v / CFG.gun.delay), range: v => String(Math.round(v)), ground: v => String(Math.round(v)) };
-
-// The one thing each upgrade changes, at a level: what it is called, then its value. A third entry draws it as a small picture.
-const CHANGES = {
-  twin:     l => ['ENEMIES AT ONCE', gunStats({ ...game.has, twin: l }).targets, 'aims'],
-  pierce:   l => ['DAMAGE', ten(gunStats({ ...game.has, pierce: l }).damage)],
-  roots:    l => ['DAMAGE STANDING', ten(gunStats({ ...game.has, roots: l }, { standing: true }).damage)],
-  walker:   l => ['SHOTS A SECOND', num(gunStats({ ...game.has, walker: l }, { edge: true }).rate)],
-  last:     l => ['MOST SHOTS A SECOND', num(gunStats({ ...game.has, last: l }, { size: CFG.ground.gone }).rate)],
-  trail:    l => ['FIRE DAMAGE', l ? ten(power(val(CFG.trail.damage, l))) : 0],
-  ring:     l => ['ENEMY HEALTH LEFT', l ? 1 - val(CFG.ring.share, l) : 1, 'core'],
-  burst:    l => ['EXPLOSION DAMAGE', l ? ten(power(val(CFG.burst.damage, l))) : 0],
-  overflow: l => ['WAVE DAMAGE', l ? ten(power(val(CFG.overflow.damage, l))) : 0],
-  quake:    l => ['SHAKE DAMAGE', l ? ten(power(val(CFG.quake.damage, l))) : 0],
-  sand:     l => ['ENEMY SPEED', `${Math.round((l ? val(CFG.sand.speed, l) : 1) * 100)}%`],
-  harvest:  l => ['GROUND FROM A KILL', l ? val(CFG.harvest.grow, l) : 1, 'drop'],
-};
-
-const PICTURES = {
-  aims: (v, x, y, alpha, color) => {   // you, and as many shots as you fire at once
-    ctx.globalAlpha = alpha;
-    ctx.strokeStyle = ctx.fillStyle = color;
-    ctx.lineWidth = 7;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    for (let i = 0; i < v; i++) { const a = (i - (v - 1) / 2) * 0.48; ctx.moveTo(x - 34 + Math.cos(a) * 30, y + Math.sin(a) * 30); ctx.lineTo(x - 34 + Math.cos(a) * 80, y + Math.sin(a) * 80); }
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(x - 38, y, 14, 0, TAU);
-    ctx.fill();
-  },
-  core: (v, x, y, alpha) => {   // a heavy, and the health it has left
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.translate(x, y);
-    enemyPath(SHAPES.heavy, 37);
-    ctx.fillStyle = COLOR.dark;
-    ctx.fill();
-    ctx.lineWidth = 7;
-    ctx.strokeStyle = COLOR.rim;
-    ctx.stroke();
-    enemyPath(SHAPES.heavy, 27 * v);
-    ctx.fillStyle = COLOR.rim;
-    ctx.fill();
-    ctx.restore();
-  },
-  drop: (v, x, y, alpha) => {   // the drop a kill leaves
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = COLOR.rim;
-    ctx.beginPath();
-    ctx.arc(x, y, 10 * v ** 0.95, 0, TAU);
-    ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = COLOR.bone;
-    ctx.stroke();
-  },
-};
-
-function arrow(x, y, w, alpha, color) {
-  ctx.globalAlpha = alpha;
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  for (const [a, b] of [[-0.5, -0.09], [0.08, -0.09], [0.08, -0.32], [0.5, 0], [0.08, 0.32], [0.08, 0.09], [-0.5, 0.09]]) ctx.lineTo(x + a * w, y + b * w);
-  ctx.closePath();
-  ctx.fill();
-  ctx.globalAlpha = 1;
-}
-
-// What a card changes: OLD, an arrow, NEW, and under it what that is.
-function drawChange(card, x, y, show, on) {
-  const now = card.stat ? ['', STAT_TEXT[card.id](card.from)] : CHANGES[card.id](card.from), next = card.stat ? ['', STAT_TEXT[card.id](card.to)] : CHANGES[card.id](card.to);
-  const accent = on ? COLOR.bone : COLOR.fire, side = 140;
-  if (next[2]) {
-    PICTURES[next[2]](now[1], x - side, y, show * 0.75, COLOR.bone);
-    PICTURES[next[2]](next[1], x + side, y, show, accent);
-  } else {
-    text(String(now[1]), y + 3, 60, show * 0.8, COLOR.bone, x - side);
-    text(String(next[1]), y + 3, 82, show, accent, x + side);
-  }
-  arrow(x, y, 78, show, accent);
-  if (next[0] && (card.from || !next[2])) text(next[0], y + 60, 25, show * 0.85, COLOR.bone, x);
-}
-
-const CARD = { w: 520, h: 620, gap: 46, top: 236 };
-
-function fitted(str, size, width) {   // the size that makes it fit on one line
-  ctx.font = `600 ${size}px ${FONT}`;
-  return Math.min(size, size * width / ctx.measureText(str).width);
-}
-
-function crown(x, y, r) {
-  ctx.beginPath();
-  for (const [a, b] of [[-1, 0.7], [-1, -0.5], [-0.45, 0.1], [0, -0.85], [0.45, 0.1], [1, -0.5], [1, 0.7]]) ctx.lineTo(x + a * r, y + b * r);
-  ctx.closePath();
-  ctx.fill();
-}
-
-// What a card shows of its partner: 'joins' (this card completes the combo), 'owned', 'missing' (it can still come) or '' (it cannot any more).
-function partnerNews(card) {
-  if (completes(card.id)) return 'joins';
-  if (game.has[PARTNER[card.id]]) return 'owned';
-  return placesLeft() - (card.from ? 0 : 1) > 0 ? 'missing' : '';
-}
-
-function drawCard(card, i, show) {
-  const on = i === game.cursor, kind = RARITY[card.rarity], news = card.stat ? '' : partnerNews(card);
-  const x = CX + (i - (game.offer.length - 1) / 2) * (CARD.w + CARD.gap), l = x - CARD.w / 2, y = CARD.top - (on ? 14 : 0);
-  const edge = kind === 'RARE' ? COLOR.rare : kind === 'CROWN' ? COLOR.bone : on ? COLOR.rim : COLOR.line;
-  ctx.globalAlpha = show;
-  ctx.lineJoin = 'miter';
-  ctx.strokeStyle = edge;
-  if (kind === 'CROWN') { ctx.lineWidth = 4; ctx.strokeRect(l - 12, y - 12, CARD.w + 24, CARD.h + 24); }   // a second frame
-  ctx.fillStyle = on ? COLOR.ground : COLOR.dark;
-  ctx.fillRect(l, y, CARD.w, CARD.h);
-  ctx.lineWidth = on ? 9 : 5;
-  ctx.strokeRect(l, y, CARD.w, CARD.h);
-
-  // Rarity: COMMON is a quiet word, RARE and CROWN a full strip in their own color.
-  if (kind !== 'COMMON') { ctx.fillStyle = edge; ctx.fillRect(l, y, CARD.w, 60); }
-  const ink = kind === 'COMMON' ? COLOR.bone : kind === 'RARE' ? COLOR.dark : COLOR.ground;
-  text(kind, y + 32, 36, show * (kind === 'COMMON' ? 0.75 : 1), ink, x);
-  text(String(i + 1), y + 32, 40, show, ink, l + 38);
-  ctx.globalAlpha = show;
-  ctx.fillStyle = ink;
-  if (kind === 'CROWN') for (const side of [-1, 1]) crown(x + side * 105, y + 31, 18);
-
-  if (card.stat) {
-    drawMark(card.id, x, y + 200, 88, show, COLOR.bone);
-    text(STATS[card.id], y + 360, 58, show, COLOR.bone, x);
-    drawChange(card, x, y + 470, show, on);
-    if (card.id === 'ground') text('Full again now', y + 570, 31, show, COLOR.bone, x);
-    return;
-  }
-  const up = UPGRADES[card.id], combo = COMBO_OF[card.id], mine = { alpha: show, color: COLOR.fire };
-  if (news === 'joins') {   // both halves joined on a full orange panel, with the name of the combo
-    ctx.globalAlpha = show;
-    ctx.fillStyle = COLOR.fire;
-    ctx.fillRect(l + 14, y + 70, CARD.w - 28, 250);
-    const dark = { alpha: show, color: COLOR.dark };
-    drawPair(combo, x, y + 163, 76, dark, dark, 2);
-    text(COMBOS[combo].name, y + 287, 50, show, COLOR.dark, x);
-  } else if (news) {
-    const mate = news === 'owned' ? { alpha: show, color: COLOR.bone } : { alpha: show * 0.2, color: COLOR.bone }, first = COMBOS[combo].of[0] === card.id;
-    drawPair(combo, x, y + 194, 100, first ? mine : mate, first ? mate : mine, news === 'owned' ? 3 : 14);
-  } else drawMark(card.id, x, y + 194, 100, show);
-  text(up.name, y + 360, 56, show, COLOR.bone, x);
-  pips(card.to, x, y + 408, 10, 36, show, card.from);
-  drawChange(card, x, y + 474, show, on);
-  if (!card.from) text(up.line, y + 584, fitted(up.line, 31, CARD.w - 40), show, COLOR.bone, x);
-}
-
-function drawChoice() {
-  const show = Math.min(1, game.chooseTime * 5), left = placesLeft();
-  shade(show * 0.8);
-  drawPlaces(84, 84, 1.2, show);
-  text('CHOOSE ONE', left > 1 ? 122 : 84, 72, show, COLOR.bone);
-  if (left < 2) {   // the most important choices of the run
-    ctx.globalAlpha = show;
-    ctx.fillStyle = left ? COLOR.fire : COLOR.joint;
-    ctx.fillRect(CX - 210, 138, 420, 54);
-    text(left ? 'ONE PLACE LEFT' : 'ALL PLACES FULL', 167, 38, show, left ? COLOR.dark : COLOR.bone);
-  }
-  game.offer.forEach((card, i) => drawCard(card, i, show));
-  text(game.offer.length > 2 ? 'Press 1, 2 or 3, or use the arrows and SPACE' : 'Press 1 or 2, or use the arrows and SPACE', 940, 34, show, COLOR.bone);
-}
-
-// The right part of the pause screen: combos he has one half of, while the other can still come.
-const nearCombos = () => placesLeft() ? groups().filter(id => !active(id)) : [];
-
-function drawPause() {
-  shade(0.93);
-  text('PAUSED', 150, 70, 1, COLOR.bone);
-  text('Press P to continue', 202, 28, 1, COLOR.bone);
-  // The big numbers are the gun with everything that always works. Orange: what it becomes at the right moment.
-  const has = game.has, gun = gunStats(has), values = { ...gun, ground: game.stats.ground }, notes = { damage: [], rate: [], range: [], ground: [] };
-  if (has.roots) notes.damage.push(`${ten(gunStats(has, { standing: true }).damage)} standing still`);
-  if (has.walker) notes.rate.push(`${num(gunStats(has, { edge: true }).rate)} near the edge`);
-  if (has.last) notes.rate.push(`up to ${num(gunStats(has, { size: CFG.ground.gone }).rate)} on a tiny ground`);
-  Object.keys(STATS).forEach((k, i) => {
-    const x = CX + (i - 1.5) * 440;
-    drawMark(k, x - 116, 294, 36, 1, COLOR.bone);
-    text(k === 'rate' ? num(values.rate) : STAT_TEXT[k](values[k]), 280, 64, 1, COLOR.bone, x - 56, 'left');
-    text(STATS[k], 327, 27, 1, COLOR.bone, x - 56, 'left');
-    notes[k].forEach((words, n) => text(words, 364 + n * 30, 25, 1, COLOR.fire, x - 56, 'left'));
-  });
-
-  // Left: a solid piece of red ground, all his. Right: a dashed frame, not his yet.
-  const L = { x: 40, w: 1240 }, R = { x: 1310, w: 570 }, y0 = 430, h = 620, T = y0 + 46;
-  ctx.fillStyle = COLOR.line;
-  ctx.fillRect(L.x, y0, L.w, h);
-  ctx.lineWidth = 6;
-  ctx.strokeStyle = COLOR.rim;
-  ctx.strokeRect(L.x, y0, L.w, h);
-
-  const owned = groups().flatMap(id => COMBOS[id].of.filter(up => has[up])), on = activeCombos(), ux = L.x + 40, cx = L.x + 710;
-  text('YOU HAVE', T, 44, 1, COLOR.bone, ux, 'left');
-  if (on.length) text('COMBOS', T, 44, 1, COLOR.bone, cx, 'left');
-  for (let i = 0; i < CFG.places; i++) {
-    const id = owned[i], y = T + 82 + i * 102;
-    if (!id) {
-      ctx.globalAlpha = 0.4;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = COLOR.bone;
-      ctx.setLineDash([9, 8]);
-      ctx.beginPath();
-      ctx.arc(ux + 40, y + 14, 32, 0, TAU);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.globalAlpha = 1;
-      continue;
-    }
-    drawMark(id, ux + 40, y + 14, 38);
-    text(UPGRADES[id].name, y, 38, 1, COLOR.bone, ux + 108, 'left');
-    pips(has[id], ux + 460, y, 8, 25);
-    text(UPGRADES[id].line, y + 40, 26, 1, COLOR.bone, ux + 108, 'left');
-  }
-  on.forEach((id, i) => {
-    const y = T + 104 + i * 170, c = COMBOS[id];
-    drawPair(id, cx + 48, y + 14, 48, OWN, OWN, 1);
-    text(c.name, y, 42, 1, COLOR.fire, cx + 124, 'left');
-    const line = id === 'secondLife' && game.reborn ? 'Your second life is used up' : c.line;
-    text(line, y + 44, fitted(line, 26, 390), 1, COLOR.bone, cx + 124, 'left');
-  });
-
-  const near = nearCombos(), rx = R.x + 40;
-  if (!near.length) return;   // nothing one card away: no empty frame
-  ctx.globalAlpha = 0.5;
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = COLOR.bone;
-  ctx.setLineDash([14, 12]);
-  ctx.strokeRect(R.x, y0, R.w, h);
-  ctx.setLineDash([]);
-  ctx.globalAlpha = 1;
-  text('ONE CARD AWAY', T, 40, 1, COLOR.bone, rx, 'left');
-  near.forEach((id, i) => {
-    const y = T + 82 + i * 102, need = COMBOS[id].of.find(up => !has[up]), look = up => up === need ? { alpha: 0.3, color: COLOR.bone } : OWN;
-    drawPair(id, rx + 46, y + 14, 38, look(COMBOS[id].of[0]), look(COMBOS[id].of[1]), 5);
-    text(COMBOS[id].name, y, 34, 0.95, COLOR.bone, rx + 118, 'left');
-    text(`needs ${UPGRADES[need].name}`, y + 38, 26, 1, COLOR.fire, rx + 118, 'left');
-  });
-}
-
-function drawEndings() {
-  const show = game.wonTime * 2.5, w = 520, h = 170, y = CY + 90;
-  text('YOU WIN', CY - 190, 170, show, COLOR.bone);
-  ENDINGS.forEach((end, i) => {
-    const on = i === game.cursor, x = CX + (i - 0.5) * (w + 50);
-    ctx.globalAlpha = Math.min(1, show);
-    ctx.fillStyle = on ? COLOR.dark : COLOR.line;
-    ctx.fillRect(x - w / 2, y, w, h);
-    ctx.lineWidth = on ? 8 : 4;
-    ctx.strokeStyle = on ? COLOR.bone : COLOR.ground;
-    ctx.strokeRect(x - w / 2, y, w, h);
-    text(String(i + 1), y + 40, 36, show, COLOR.bone, x - w / 2 + 38);
-    text(end.name, y + 72, 58, show, COLOR.bone, x);
-    text(end.line, y + 128, 30, show, COLOR.bone, x);
-  });
-  text('Press 1 or 2, or use the arrows and SPACE', y + h + 60, 34, show, COLOR.bone);
-}
-
-const waveName = () => `WAVE ${game.wave + 1}` + (game.wave < CFG.waves.length ? ` OF ${CFG.waves.length}` : '');
-
-function drawWave() {
-  const fresh = Math.max(0, 1 - Math.max(0, game.waveTime - 1.6));   // bright at first, then steps back
-  const alpha = 0.55 + fresh * 0.45, w = 300, h = 8, x = CX - w / 2, y = 92;
-  text(waveName(), 56, 44, alpha, COLOR.bone, CX, 'center', 10);   // the dark border keeps it readable over an enemy
-  ctx.fillStyle = COLOR.dark;
-  ctx.fillRect(x - 3, y - 3, w + 6, h + 6);
-  ctx.fillStyle = COLOR.bone;
-  ctx.globalAlpha = 0.18;
-  ctx.fillRect(x, y, w, h);
-  ctx.globalAlpha = 0.9;
-  ctx.fillRect(x, y, w * game.bar, h);   // enemies left, not time left
-  ctx.globalAlpha = 1;
+function drawEnd() {
+  const won = game.state === 'won', show = game.endTime * 3 - 0.3;
+  if (show <= 0) return;
+  if (!won) shade(Math.min(0.55, show * 0.55));
+  if (won) { ctx.globalAlpha = Math.min(1, show); ctx.fillStyle = COLOR.dark; ctx.beginPath(); ctx.arc(CX, CY - 130, 235, 0, TAU); ctx.fill(); ctx.globalAlpha = 1; }
+  drawCrown(CX, CY - 130, 140 * Math.min(1, 0.6 + show * 0.2));
+  text(won ? 'YOU WIN' : 'GAME OVER', CY + 180, 130, show, won ? COLOR.bone : COLOR.rim);
+  if (won) text(clockText(game.time), CY + 285, 60, show, COLOR.bone);
+  text('SPACE to play again', CY + (won ? 375 : 300), 40, show, COLOR.bone);
 }
 
 function draw() {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = COLOR.dark;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  const s = calmMotion ? 0 : game.shake * 12;
-  const sx = Math.sin(game.shake * 47) * s, sy = Math.cos(game.shake * 61) * s;
-  ctx.setTransform(view.scale, 0, 0, view.scale, view.x + sx * view.scale, view.y + sy * view.scale);
-
   if (spritesFor !== view.scale) { sprites = {}; spritesFor = view.scale; }
+
+  const s = calmMotion ? 0 : game.shake * 12, sx = Math.sin(game.shake * 47) * s, sy = Math.cos(game.shake * 61) * s;
+  off = { x: CX - cam.x + sx, y: CY - cam.y + sy };
+  ctx.setTransform(view.scale, 0, 0, view.scale, view.x + off.x * view.scale, view.y + off.y * view.scale);
+
+  const p = game.player;
+  if (!p.home && game.state !== 'over') {   // your own small light
+    ctx.globalAlpha = 0.3;
+    stampAt(glowPicture('you', CFG.world.sight, 30, '150, 92, 70'), p.x, p.y);
+    ctx.globalAlpha = 1;
+  }
+  if (game.state !== 'won') drawFloor();
   drawGround();
-  drawDry();
-  drawFire();
-  drawRoots();
+  drawRings();
+  if (game.state !== 'over' && game.state !== 'won') { for (const i of game.items) drawItem(i); drawCarried(); }
   drawBits();
-  drawSeeds();
-  drawMoment();
   for (const e of game.enemies) drawEnemy(e);
-  drawOnEnemies();
   drawShots();
   drawPlayer();
+  if (game.state === 'play' || game.state === 'ready') drawGlints();
+  drawEdge();
 
-  text('Move with WASD or the arrow keys', 900, 38, game.hint, COLOR.bone);
-  if (game.state === 'pause') drawPause();
-  if (game.state === 'play') {
-    drawPlaces();
-    text('P  PAUSE', 58, 30, 0.55, COLOR.bone, W - 48, 'right');
-  }
-  if (game.state === 'play' || game.state === 'pause' || game.state === 'over') drawWave();
-  if (game.state === 'choose') drawChoice();
-  if (game.state === 'won') drawEndings();
-  if (game.state === 'over') {
-    const show = 0.25 + game.overTime * 4;
-    text('GAME OVER', CY - 150, 84, show, COLOR.rim);
-    text(`WAVE ${game.wave + 1}`, CY, 190, show, COLOR.bone);
-    text('Press SPACE to play again', CY + 150, 38, show, COLOR.bone);
+  ctx.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
+  if (game.state === 'over' || game.state === 'won') { drawEnd(); return; }
+  drawTop();
+  drawFlying();
+  if (!told.has('move')) text('WASD or arrows: go out and find the 5 crown pieces', 950, 40, 1, COLOR.bone, CX, 'center', 10);
+  else if (game.line) text(game.line.line, 950, 40, Math.min(1, game.line.time * 4, (game.line.seconds - game.line.time) * 2), COLOR.bone, CX, 'center', 10);
+  if (game.state === 'pause') {
+    shade(0.72);
+    text('PAUSED', CY - 50, 130, 1, COLOR.bone);
+    text('P to go on', CY + 60, 40, 1, COLOR.bone);
+    text('WASD or arrows move    SPACE drops', CY + 130, 40, 0.7, COLOR.bone);
   }
 }
 
